@@ -174,7 +174,10 @@ private fun LayoutSectionContent(
     when (section) {
         LayoutSection.HOME_LAYOUT -> LayoutHomeLayoutSection(uiState, onEvent)
         LayoutSection.HOME_CONTENT -> LayoutHomeContentSection(uiState, onEvent)
-        LayoutSection.SIDEBAR -> LayoutSidebarSection(uiState, onEvent)
+        LayoutSection.SIDEBAR -> {
+            LayoutSidebarSection(uiState, onEvent)
+            NavigationTabSettings(viewModel, uiState)
+        }
         LayoutSection.CONTINUE_WATCHING -> LayoutContinueWatchingSection(uiState, onEvent)
         LayoutSection.FOCUSED_POSTER -> LayoutFocusedPosterSection(uiState, onEvent)
         LayoutSection.POSTER_CARD -> LayoutPosterCardSection(uiState, onEvent)
@@ -196,5 +199,58 @@ private fun LayoutSectionContent(
             onPlayerBadgeSourceSelected = viewModel::setPlayerBadgeSource,
             configureBadgesFocusRequester = streamBadgeQrFocusRequester
         )
+    }
+}
+
+
+// Native TV Material controls, inheriting Nuvio's theme.
+@OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
+@Composable
+private fun NavigationTabSettings(viewModel: LayoutSettingsViewModel, uiState: LayoutSettingsUiState) {
+    val prefs by viewModel.navigationTabs.collectAsStateWithLifecycle(initialValue = null)
+    val current = prefs ?: return
+    val routes = current.visibleRoutes(
+        uiState.discoverLocation == com.nuvio.tv.domain.model.DiscoverLocation.IN_SIDEBAR,
+        !uiState.hideCalendar
+    )
+    val labels = mapOf(
+        "home" to stringResource(R.string.nav_home),
+        "discover" to stringResource(R.string.nav_discover),
+        "search" to stringResource(R.string.nav_search),
+        "library" to stringResource(R.string.nav_library),
+        "calendar" to stringResource(R.string.nav_calendar),
+        "settings" to stringResource(R.string.nav_settings)
+    )
+    val selected = current.resolvedLaunchRoute(routes)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.tv.material3.Text("Navigation tabs", style = androidx.tv.material3.MaterialTheme.typography.titleMedium)
+        androidx.tv.material3.Text(
+            "Reorder visible tabs. Choose Start here to open a tab on the next launch.",
+            style = androidx.tv.material3.MaterialTheme.typography.bodySmall,
+            color = NuvioTheme.colors.TextSecondary
+        )
+        routes.forEachIndexed { index, route ->
+            androidx.compose.runtime.key(route) {
+                androidx.compose.foundation.layout.Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    androidx.tv.material3.Text(labels[route].orEmpty(), modifier = Modifier.weight(1f))
+                    androidx.tv.material3.Button(onClick = { viewModel.moveNavigationTab(route, -1) }, enabled = index > 0) {
+                        androidx.tv.material3.Text("↑")
+                    }
+                    androidx.tv.material3.Button(onClick = { viewModel.moveNavigationTab(route, 1) }, enabled = index < routes.lastIndex) {
+                        androidx.tv.material3.Text("↓")
+                    }
+                    androidx.tv.material3.Button(onClick = { viewModel.setNavigationLaunchRoute(route) }) {
+                        androidx.tv.material3.Text(if (selected == route) "Startup ✓" else "Start here")
+                    }
+                }
+            }
+        }
+        androidx.tv.material3.Button(onClick = viewModel::resetNavigationTabs) {
+            androidx.tv.material3.Text("Reset navigation")
+        }
     }
 }
