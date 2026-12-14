@@ -60,7 +60,7 @@ data class NavigationTabPreferences(
     fun visibleRoutes(discoverVisible: Boolean, calendarVisible: Boolean): List<String> =
         order.filter { (it != "discover" || discoverVisible) && (it != "calendar" || calendarVisible) }
 
-    fun resolvedLaunchRoute(visible: Collection<String>): String =
+    fun resolvedLaunchRoute(visible: kotlin.collections.Collection<String>): String =
         launchRoute.takeIf { it in visible } ?: "home"
 }
 
