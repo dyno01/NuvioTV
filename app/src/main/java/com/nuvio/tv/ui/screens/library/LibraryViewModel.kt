@@ -177,6 +177,44 @@ class LibraryViewModel @Inject constructor(
     @ApplicationContext private val context: Context
 ) : ViewModel() {
 
+    private val _launcherBusy = MutableStateFlow(false)
+    val launcherBusy = _launcherBusy.asStateFlow()
+    val launcherSupported: Boolean
+        get() = com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.isSupported(context)
+
+    fun publishLauncherLibrary() {
+        if (!launcherSupported || !_launcherBusy.compareAndSet(false, true)) return
+        val profile = profileManager.activeProfileId.value
+        val items = uiState.value.allItems.toList()
+        viewModelScope.launch {
+            try {
+                check(profileManager.activeProfileId.value == profile)
+                val publisher = com.nuvio.tv.core.sync.androidtv.SavedLauncherRows
+                val library = publisher.publish(context, profile, items, false)
+                check(profileManager.activeProfileId.value == profile)
+                val channels = publisher.publish(context, profile, items, true)
+                android.widget.Toast.makeText(context, "TV home: $library saved items, $channels channels. Enable rows if prompted.", android.widget.Toast.LENGTH_LONG).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.widget.Toast.makeText(context, "Unable to publish TV home rows", android.widget.Toast.LENGTH_SHORT).show()
+            } finally { _launcherBusy.value = false }
+        }
+    }
+    fun removeLauncherLibrary() {
+        if (!_launcherBusy.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.remove(context)
+                android.widget.Toast.makeText(context, "TV home rows removed", android.widget.Toast.LENGTH_SHORT).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.widget.Toast.makeText(context, "Unable to remove TV home rows", android.widget.Toast.LENGTH_SHORT).show()
+            } finally { _launcherBusy.value = false }
+        }
+    }
+
     private val _uiState = MutableStateFlow(LibraryUiState())
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
 
