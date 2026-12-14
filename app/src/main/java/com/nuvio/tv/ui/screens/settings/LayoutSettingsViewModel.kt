@@ -195,6 +195,18 @@ class LayoutSettingsViewModel @Inject constructor(
     private val homeCatalogSettingsSyncService: HomeCatalogSettingsSyncService
 ) : ViewModel() {
 
+    val navigationTabs = layoutPreferenceDataStore.navigationTabs
+
+    fun moveNavigationTab(route: String, direction: Int) {
+        viewModelScope.launch { layoutPreferenceDataStore.moveNavigationTab(route, direction) }
+    }
+    fun setNavigationLaunchRoute(route: String) {
+        viewModelScope.launch { layoutPreferenceDataStore.setNavigationLaunchRoute(route) }
+    }
+    fun resetNavigationTabs() {
+        viewModelScope.launch { layoutPreferenceDataStore.resetNavigationTabs() }
+    }
+
     private val _uiState = MutableStateFlow(LayoutSettingsUiState())
     val uiState: StateFlow<LayoutSettingsUiState> = _uiState.asStateFlow()
     private var streamBadgeServer: StreamBadgeConfigServer? = null
