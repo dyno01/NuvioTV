@@ -141,6 +141,7 @@ fun LibraryScreen(
     onCloudPlaybackResolved: (CloudLibraryPlaybackInfo) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val launcherBusy by viewModel.launcherBusy.collectAsState()
     val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
     val watchedSeriesIds by viewModel.watchedSeriesIds.collectAsState()
     val activityContext = LocalContext.current
@@ -446,6 +447,24 @@ fun LibraryScreen(
                         expandedPicker = null
                     }
                 )
+            }
+
+            if (viewModel.launcherSupported) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("TV home screen", style = MaterialTheme.typography.titleMedium)
+                        Text("Share saved titles and channels with the TV launcher. Everyone using this TV may see their names. Refresh after changing your library.",
+                            style = MaterialTheme.typography.bodySmall, color = NuvioTheme.colors.TextSecondary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = viewModel::publishLauncherLibrary, enabled = !launcherBusy && !uiState.isLoading && !uiState.isSyncing) {
+                                Text(if (launcherBusy) "Updating…" else "Publish / refresh rows")
+                            }
+                            Button(onClick = viewModel::removeLauncherLibrary, enabled = !launcherBusy) {
+                                Text("Remove rows")
+                            }
+                        }
+                    }
+                }
             }
 
             if (uiState.listManagement != null && uiState.isTrackingAuthenticated) {
