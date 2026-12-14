@@ -25,6 +25,19 @@ jobs:
         run: |
           test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+      - name: Generate disposable CI signing key
+        shell: bash
+        run: |
+          key="$RUNNER_TEMP/lumora-ci.jks"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          keytool -genkeypair -keystore "$key" -storetype JKS -storepass "$password" -keypass "$password" -alias lumora-ci -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Lumora CI Test"
+          {
+            echo "NUVIO_RELEASE_STORE_FILE=$key"
+            echo "NUVIO_RELEASE_KEY_ALIAS=lumora-ci"
+            echo "NUVIO_RELEASE_KEY_PASSWORD=$password"
+            echo "NUVIO_RELEASE_STORE_PASSWORD=$password"
+          } >> "$GITHUB_ENV"
       - name: Verify native application
         run: bash gradlew :app:assembleFullDebug :app:testFullDebugUnitTest --stacktrace --console=plain --max-workers=2
       - name: Unit test reports
