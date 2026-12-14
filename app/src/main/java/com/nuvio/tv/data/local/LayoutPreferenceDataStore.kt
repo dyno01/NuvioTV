@@ -47,6 +47,23 @@ import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 import javax.inject.Singleton
 
+data class NavigationTabPreferences(
+    val order: List<String> = DEFAULT_ORDER,
+    val launchRoute: String = "home"
+) {
+    companion object {
+        val DEFAULT_ORDER = listOf("home", "discover", "search", "library", "calendar", "settings")
+        fun normalize(order: List<String>): List<String> =
+            (order.filter { it in DEFAULT_ORDER } + DEFAULT_ORDER).distinct()
+    }
+
+    fun visibleRoutes(discoverVisible: Boolean, calendarVisible: Boolean): List<String> =
+        order.filter { (it != "discover" || discoverVisible) && (it != "calendar" || calendarVisible) }
+
+    fun resolvedLaunchRoute(visible: Collection<String>): String =
+        launchRoute.takeIf { it in visible } ?: "home"
+}
+
 @Singleton
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class LayoutPreferenceDataStore @Inject constructor(
@@ -69,6 +86,46 @@ class LayoutPreferenceDataStore @Inject constructor(
         factory.get(profileId, FEATURE)
 
     private val gson = Gson()
+
+    private val navigationOrderKey = stringPreferencesKey("lumora_navigation_order")
+    private val navigationLaunchKey = stringPreferencesKey("lumora_navigation_launch")
+    val navigationTabs: Flow<NavigationTabPreferences> = profileFlow { prefs ->
+        NavigationTabPreferences(
+            NavigationTabPreferences.normalize(prefs[navigationOrderKey].orEmpty().split(',')),
+            prefs[navigationLaunchKey]?.takeIf { it in NavigationTabPreferences.DEFAULT_ORDER } ?: "home"
+        )
+    }
+
+    suspend fun moveNavigationTab(route: String, direction: Int) {
+        if (direction != -1 && direction != 1) return
+        store().edit { prefs ->
+            val all = NavigationTabPreferences.normalize(prefs[navigationOrderKey].orEmpty().split(',')).toMutableList()
+            val visible = all.filter {
+                (it != "discover" || prefs[discoverLocationKey] == DiscoverLocation.IN_SIDEBAR.name) &&
+                    (it != "calendar" || prefs[hideCalendarKey] != true)
+            }
+            val index = visible.indexOf(route)
+            if (index < 0 || index + direction !in visible.indices) return@edit
+            val from = all.indexOf(route)
+            val to = all.indexOf(visible[index + direction])
+            val temp = all[from]
+            all[from] = all[to]
+            all[to] = temp
+            prefs[navigationOrderKey] = all.joinToString(",")
+        }
+    }
+
+    suspend fun setNavigationLaunchRoute(route: String) {
+        if (route !in NavigationTabPreferences.DEFAULT_ORDER) return
+        store().edit { it[navigationLaunchKey] = route }
+    }
+
+    suspend fun resetNavigationTabs() {
+        store().edit {
+            it.remove(navigationOrderKey)
+            it.remove(navigationLaunchKey)
+        }
+    }
 
     private val layoutKey = stringPreferencesKey("selected_layout")
     private val hasChosenKey = booleanPreferencesKey("has_chosen_layout")
