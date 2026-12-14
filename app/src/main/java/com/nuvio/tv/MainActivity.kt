@@ -232,6 +232,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 val LocalSidebarExpanded = compositionLocalOf { false }
@@ -363,6 +364,16 @@ open class MainActivity : ComponentActivity() {
 
     private val pendingDeepLinkUrl = MutableStateFlow<String?>(null)
     private val pendingLaunchIntent = MutableStateFlow<Intent?>(null)
+    private val pendingSavedIntent = MutableStateFlow<Intent?>(null)
+
+    private fun captureSavedIntent(incoming: Intent?) {
+        if (incoming == null) return
+        if (incoming.action == "android.media.action.MEDIA_PLAY_FROM_SEARCH" ||
+            incoming.action == "android.media.action.VIDEO_PLAY_FROM_SEARCH" ||
+            incoming.getStringExtra(com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.EXTRA_KEY) != null) {
+            pendingSavedIntent.value = incoming
+        }
+    }
 
     private lateinit var jankStats: JankStats
 
@@ -441,6 +452,7 @@ open class MainActivity : ComponentActivity() {
         val launchEpisode = intent?.getIntExtra("episode", -1)?.takeIf { it >= 0 }
         val launchEpisodeTitle = intent?.getStringExtra("episodeTitle")
         captureDeepLinkIntent(intent)
+        if (isFreshLaunch) captureSavedIntent(intent)
 
         setContent {
             var hasSelectedProfileThisSession by rememberSaveable { mutableStateOf(false) }
@@ -1082,6 +1094,51 @@ open class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    val savedLaunch by pendingSavedIntent.collectAsState()
+                    LaunchedEffect(navController, layoutChosen, savedLaunch, activeProfileId) {
+                        val request = savedLaunch ?: return@LaunchedEffect
+                        if (!layoutChosen) return@LaunchedEffect
+                        val publisher = com.nuvio.tv.core.sync.androidtv.SavedLauncherRows
+                        val key = request.getStringExtra(publisher.EXTRA_KEY)
+                        val requestedProfile = request.getIntExtra(publisher.EXTRA_PROFILE, -1)
+                        val query = request.getStringExtra(android.app.SearchManager.QUERY).orEmpty()
+                            .take(300).let(publisher::normalizeVoice)
+                        if (key != null && requestedProfile != activeProfileId) {
+                            pendingSavedIntent.value = null
+                            Toast.makeText(context, "Switch to the profile that saved this shortcut.", Toast.LENGTH_LONG).show()
+                            return@LaunchedEffect
+                        }
+                        if (key == null && query.isBlank()) {
+                            pendingSavedIntent.value = null
+                            return@LaunchedEffect
+                        }
+                        val matches = kotlinx.coroutines.withTimeoutOrNull(5000L) {
+                            libraryRepository.libraryItems
+                                .map { items -> items.filter { item ->
+                                    if (key != null) publisher.itemKey(activeProfileId, item) == key
+                                    else publisher.normalizeVoice(item.name) == query
+                                } }
+                                .first { it.isNotEmpty() }
+                        }.orEmpty()
+                        if (pendingSavedIntent.value !== request) return@LaunchedEffect
+                        pendingSavedIntent.value = null
+                        val item = matches.singleOrNull()
+                        if (item == null) {
+                            Toast.makeText(context, if (matches.size > 1) "Multiple saved matches. Choose in Library." else "Saved item not found. Open Library or Search.", Toast.LENGTH_LONG).show()
+                            navController.navigate(Screen.Library.route) { launchSingleTop = true }
+                            return@LaunchedEffect
+                        }
+                        navController.navigate(
+                            Screen.Detail.createRoute(
+                                itemId = item.id,
+                                itemType = item.type,
+                                addonBaseUrl = item.addonBaseUrl,
+                                returnToHomeOnBack = true,
+                                playOnLoad = publisher.isChannel(item) || key == null
+                            )
+                        )
+                    }
+
                     val pendingLaunch by pendingLaunchIntent.collectAsState()
                     LaunchedEffect(navController, layoutChosen, pendingLaunch) {
                         val intent = pendingLaunch ?: return@LaunchedEffect
@@ -1280,7 +1337,8 @@ open class MainActivity : ComponentActivity() {
                         if (startupTabApplied || !layoutChosen || actualRoute == null || actualRoute == Screen.ExperienceModeSelection.route || actualRoute == Screen.LayoutSelection.route) return@LaunchedEffect
                         startupTabApplied = true
                         val externalLaunch = launchContentId != null || pendingDeepLinkUrl.value != null ||
-                            pendingLaunchIntent.value != null || intent?.action == Intent.ACTION_VIEW ||
+                            pendingLaunchIntent.value != null || pendingSavedIntent.value != null || intent?.action == Intent.ACTION_VIEW ||
+                            intent?.action == "android.media.action.VIDEO_PLAY_FROM_SEARCH" ||
                             intent?.action == "android.media.action.MEDIA_PLAY_FROM_SEARCH"
                         if (externalLaunch || actualRoute != Screen.Home.route) return@LaunchedEffect
                         val target = navigationTabPrefs?.resolvedLaunchRoute(rootRoutes) ?: Screen.Home.route
@@ -1514,6 +1572,7 @@ open class MainActivity : ComponentActivity() {
         setIntent(intent)
         captureDeepLinkIntent(intent)
         captureLaunchIntent(intent)
+        captureSavedIntent(intent)
     }
 
     private fun captureDeepLinkIntent(intent: Intent?) {
