@@ -677,6 +677,9 @@ open class MainActivity : ComponentActivity() {
                     addonRepository.getInstalledAddons()
                 }.collectAsState(initial = null)
             }
+            val navigationTabPrefs by key(activeProfileId, startupSession) {
+                layoutPreferenceDataStore.navigationTabs.collectAsState(initial = null)
+            }
             val discoverLocation = mainUiPrefs.discoverLocation
             val hideCalendar = mainUiPrefs.hideCalendar
 
@@ -909,7 +912,7 @@ open class MainActivity : ComponentActivity() {
                     } else {
 
                     val layoutChosen = mainUiPrefs.hasChosenLayout
-                    val prefsLoading = layoutChosen == null || !mainUiPrefs.experienceModeLoaded || installedAddons == null
+                    val prefsLoading = layoutChosen == null || !mainUiPrefs.experienceModeLoaded || installedAddons == null || navigationTabPrefs == null
                     if (!prefsLoading) {
                     val effectiveExperienceMode = mainUiPrefs.experienceMode
                         ?: if (layoutChosen) ExperienceMode.ADVANCED else null
@@ -1206,7 +1209,7 @@ open class MainActivity : ComponentActivity() {
                     val strNavLibrary = stringResource(R.string.nav_library)
                     val strNavCalendar = stringResource(R.string.nav_calendar)
                     val strNavSettings = stringResource(R.string.nav_settings)
-                    val drawerItems = remember(
+                    val defaultDrawerItems = remember(
                         strNavHome,
                         strNavDiscover,
                         strNavSearch,
@@ -1264,6 +1267,24 @@ open class MainActivity : ComponentActivity() {
                                 )
                             )
                         }
+                    }
+                    val drawerItems = remember(defaultDrawerItems, navigationTabPrefs) {
+                        val order = navigationTabPrefs?.order.orEmpty()
+                        defaultDrawerItems.sortedBy { item ->
+                            order.indexOf(item.route).let { if (it < 0) Int.MAX_VALUE else it }
+                        }
+                    }
+                    // Keep Home as permanent graph root; apply the default only once per launch.
+                    var startupTabApplied by rememberSaveable(activeProfileId, startupSession) { mutableStateOf(false) }
+                    LaunchedEffect(actualRoute, layoutChosen, navigationTabPrefs, rootRoutes) {
+                        if (startupTabApplied || !layoutChosen || actualRoute == null || actualRoute == Screen.ExperienceModeSelection.route || actualRoute == Screen.LayoutSelection.route) return@LaunchedEffect
+                        startupTabApplied = true
+                        val externalLaunch = launchContentId != null || pendingDeepLinkUrl.value != null ||
+                            pendingLaunchIntent.value != null || intent?.action == Intent.ACTION_VIEW ||
+                            intent?.action == "android.media.action.MEDIA_PLAY_FROM_SEARCH"
+                        if (externalLaunch || actualRoute != Screen.Home.route) return@LaunchedEffect
+                        val target = navigationTabPrefs?.resolvedLaunchRoute(rootRoutes) ?: Screen.Home.route
+                        if (target != Screen.Home.route) navigateToDrawerRoute(navController, actualRoute, target)
                     }
                     val selectedDrawerRoute = drawerItems.firstOrNull { item ->
                         currentRoute == item.route || currentRoute?.startsWith("${item.route}/") == true
