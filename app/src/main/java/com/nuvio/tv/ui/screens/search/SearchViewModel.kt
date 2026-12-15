@@ -732,7 +732,8 @@ class SearchViewModel @Inject constructor(
         query: String,
         generation: Long
     ) {
-        val supportsSkip = catalog.supportsExtra("skip")
+        val nativeSearch = catalog.isSearchable()
+        val supportsSkip = nativeSearch && catalog.supportsExtra("skip")
         val skipStep = catalog.skipStep()
         catalogRepository.getCatalog(
             addonBaseUrl = addon.baseUrl,
@@ -743,7 +744,7 @@ class SearchViewModel @Inject constructor(
             type = catalog.apiType,
             skip = 0,
             skipStep = skipStep,
-            extraArgs = mapOf("search" to query),
+            extraArgs = if (nativeSearch) mapOf("search" to query) else emptyMap(),
             supportsSkip = supportsSkip,
             posterScreen = com.nuvio.tv.core.poster.CustomPosterScreen.SEARCH
         ).collect { result ->
@@ -756,7 +757,14 @@ class SearchViewModel @Inject constructor(
                         type = catalog.apiType,
                         catalogId = catalog.id
                     )
-                    catalogsMap[key] = result.data
+                    catalogsMap[key] = if (nativeSearch) result.data else result.data.copy(
+                        items = result.data.items.filter { item ->
+                            com.lumora.core.ProviderRouting.normalize(item.name).contains(
+                                com.lumora.core.ProviderRouting.normalize(query)
+                            )
+                        },
+                        supportsSkip = false
+                    )
                     pendingCatalogResponses = (pendingCatalogResponses - 1).coerceAtLeast(0)
                     scheduleCatalogRowsUpdate()
                 }
@@ -1176,7 +1184,9 @@ class SearchViewModel @Inject constructor(
     private fun buildSearchTargets(addons: List<Addon>): List<Pair<Addon, CatalogDescriptor>> {
         val allSearchTargets = addons.flatMap { addon ->
             addon.catalogs
-                .filter { catalog -> catalog.isSearchable() }
+                .filter { catalog -> catalog.isSearchable() ||
+                    (catalog.apiType.equals("channel", ignoreCase = true) &&
+                        catalog.extra.none { it.isRequired } && catalog.extraRequired.isEmpty()) }
                 .map { catalog -> addon to catalog }
         }
 
