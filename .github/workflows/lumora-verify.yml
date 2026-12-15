@@ -21,6 +21,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
       - name: Check Android SDK
         run: |
           test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -38,17 +40,36 @@ jobs:
             echo "NUVIO_RELEASE_KEY_PASSWORD=$password"
             echo "NUVIO_RELEASE_STORE_PASSWORD=$password"
           } >> "$GITHUB_ENV"
-      - name: Verify native application
-        run: bash gradlew :app:assembleFullDebug :app:testFullDebugUnitTest --stacktrace --console=plain --max-workers=2
-      - name: Unit test reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: unit-test-reports
-          path: app/build/reports/tests/
-      - name: APK
+      - name: Assemble test APK
+        id: assemble
+        run: bash gradlew :app:assembleFullDebug --stacktrace --console=plain --max-workers=2
+      - name: APK (CI test only)
         uses: actions/upload-artifact@v4
         with:
           name: lumora-full-debug
           path: app/build/outputs/apk/full/debug/*.apk
           if-no-files-found: error
+      - name: Verify native unit tests
+        id: tests
+        run: |
+          cat > "$RUNNER_TEMP/test-logging.gradle" <<'GRADLE'
+          allprojects {
+              tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+                  testLogging {
+                      events "failed", "skipped"
+                      exceptionFormat "full"
+                      showCauses true
+                      showStackTraces true
+                  }
+              }
+          }
+          GRADLE
+          bash gradlew -I "$RUNNER_TEMP/test-logging.gradle" :app:testFullDebugUnitTest --stacktrace --console=plain --max-workers=2
+      - name: Unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/

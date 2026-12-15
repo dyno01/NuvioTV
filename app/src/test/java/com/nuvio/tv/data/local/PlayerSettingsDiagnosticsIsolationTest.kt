@@ -98,6 +98,7 @@ class PlayerSettingsDiagnosticsIsolationTest {
         val initialSettingsReady = CompletableDeferred<Unit>()
         val initialLibassReady = CompletableDeferred<Unit>()
         val sentinelSettingsReady = CompletableDeferred<Unit>()
+        val subtitleSizeLibassReady = CompletableDeferred<Unit>()
         val sentinelLibassReady = CompletableDeferred<Unit>()
 
         val settingsJob = launch(Dispatchers.IO) {
@@ -111,6 +112,7 @@ class PlayerSettingsDiagnosticsIsolationTest {
             harness.dataStore.useLibass.collect { enabled ->
                 useLibassEmissions.add(enabled)
                 if (useLibassEmissions.size == 1) initialLibassReady.complete(Unit)
+                if (useLibassEmissions.size == 2) subtitleSizeLibassReady.complete(Unit)
                 if (!enabled) sentinelLibassReady.complete(Unit)
             }
         }
@@ -139,7 +141,11 @@ class PlayerSettingsDiagnosticsIsolationTest {
 
             // Perform one real player_settings write as a deterministic synchronization barrier
             harness.dataStore.setSubtitleSize(135)
-            withTimeout(5_000) { sentinelSettingsReady.await() }
+            withTimeout(5_000) {
+                sentinelSettingsReady.await()
+                // Do not conflate the subtitle-size emission with the following libass write.
+                subtitleSizeLibassReady.await()
+            }
 
             // Exactly 2 emissions: initial + sentinel subtitle size update (0 from diagnostics writes)
             assertEquals(2, playerSettingsEmissions.size)
