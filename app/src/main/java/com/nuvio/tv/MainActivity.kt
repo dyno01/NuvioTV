@@ -307,6 +307,12 @@ open class MainActivity : ComponentActivity() {
     lateinit var addonRepository: AddonRepository
 
     @Inject
+    lateinit var voiceSearchPreferences: com.nuvio.tv.data.local.VoiceSearchPreferences
+
+    @Inject
+    lateinit var voiceCatalogRepository: com.nuvio.tv.domain.repository.CatalogRepository
+
+    @Inject
     lateinit var trackingProgressRefreshCoordinator: TrackingProgressRefreshCoordinator
 
     @Inject
@@ -365,6 +371,8 @@ open class MainActivity : ComponentActivity() {
     private val pendingDeepLinkUrl = MutableStateFlow<String?>(null)
     private val pendingLaunchIntent = MutableStateFlow<Intent?>(null)
     private val pendingSavedIntent = MutableStateFlow<Intent?>(null)
+    private var resolvingSavedIntent: Intent? = null
+    private var resolvingSavedProfile: Int? = null
 
     private fun captureSavedIntent(incoming: Intent?) {
         if (incoming == null) return
@@ -1099,44 +1107,92 @@ open class MainActivity : ComponentActivity() {
                         val request = savedLaunch ?: return@LaunchedEffect
                         if (!layoutChosen) return@LaunchedEffect
                         val publisher = com.nuvio.tv.core.sync.androidtv.SavedLauncherRows
-                        val key = request.getStringExtra(publisher.EXTRA_KEY)
-                        val requestedProfile = request.getIntExtra(publisher.EXTRA_PROFILE, -1)
-                        val query = request.getStringExtra(android.app.SearchManager.QUERY).orEmpty()
-                            .take(300).let(publisher::normalizeVoice)
-                        if (key != null && requestedProfile != activeProfileId) {
-                            pendingSavedIntent.value = null
-                            Toast.makeText(context, "Switch to the profile that saved this shortcut.", Toast.LENGTH_LONG).show()
-                            return@LaunchedEffect
-                        }
-                        if (key == null && query.isBlank()) {
+                        val resolver = com.nuvio.tv.core.voice.VoiceProviderSearch
+                        val profile = activeProfileId
+                        if (resolvingSavedIntent === request && resolvingSavedProfile != profile) {
                             pendingSavedIntent.value = null
                             return@LaunchedEffect
                         }
-                        val matches = kotlinx.coroutines.withTimeoutOrNull(5000L) {
-                            libraryRepository.libraryItems
-                                .map { items -> items.filter { item ->
-                                    if (key != null) publisher.itemKey(activeProfileId, item) == key
-                                    else publisher.normalizeVoice(item.name) == query
-                                } }
-                                .first { it.isNotEmpty() }
-                        }.orEmpty()
-                        if (pendingSavedIntent.value !== request) return@LaunchedEffect
-                        pendingSavedIntent.value = null
-                        val item = matches.singleOrNull()
-                        if (item == null) {
-                            Toast.makeText(context, if (matches.size > 1) "Multiple saved matches. Choose in Library." else "Saved item not found. Open Library or Search.", Toast.LENGTH_LONG).show()
-                            navController.navigate(Screen.Library.route) { launchSingleTop = true }
-                            return@LaunchedEffect
+                        resolvingSavedIntent = request
+                        resolvingSavedProfile = profile
+                        val origin = navController.currentBackStackEntry
+                        fun isCurrent() = pendingSavedIntent.value === request &&
+                            profileManager.activeProfileId.value == profile &&
+                            navController.currentBackStackEntry === origin
+                        fun clear() {
+                            if (pendingSavedIntent.value === request) pendingSavedIntent.value = null
+                            if (resolvingSavedIntent === request) {
+                                resolvingSavedIntent = null
+                                resolvingSavedProfile = null
+                            }
                         }
-                        navController.navigate(
-                            Screen.Detail.createRoute(
-                                itemId = item.id,
-                                itemType = item.type,
-                                addonBaseUrl = item.addonBaseUrl,
-                                returnToHomeOnBack = true,
-                                playOnLoad = publisher.isChannel(item) || key == null
-                            )
-                        )
+                        fun openSearch(query: String, message: String) {
+                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                            navController.navigate(Screen.Search.route) { launchSingleTop = true }
+                            navController.currentBackStackEntry?.savedStateHandle?.set("lumora_voice_query", query)
+                        }
+                        try {
+                            val key = request.getStringExtra(publisher.EXTRA_KEY)
+                            if (key != null) {
+                                if (request.getIntExtra(publisher.EXTRA_PROFILE, -1) != profile) {
+                                    clear()
+                                    Toast.makeText(context, "Switch to the profile that saved this shortcut.", Toast.LENGTH_LONG).show()
+                                    return@LaunchedEffect
+                                }
+                                val matches = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                                    libraryRepository.libraryItems.map { items ->
+                                        items.filter { publisher.itemKey(profile, it) == key }
+                                    }.first { it.isNotEmpty() }
+                                }.orEmpty()
+                                if (!isCurrent()) { clear(); return@LaunchedEffect }
+                                clear()
+                                val item = matches.singleOrNull()
+                                if (item == null) {
+                                    Toast.makeText(context, "Saved item unavailable. Open Library.", Toast.LENGTH_LONG).show()
+                                    navController.navigate(Screen.Library.route) { launchSingleTop = true }
+                                } else {
+                                    navController.navigate(Screen.Detail.createRoute(
+                                        itemId = item.id, itemType = item.type, addonBaseUrl = item.addonBaseUrl,
+                                        returnToHomeOnBack = true, playOnLoad = publisher.isChannel(item)
+                                    ))
+                                }
+                                return@LaunchedEffect
+                            }
+
+                            val raw = request.getStringExtra(android.app.SearchManager.QUERY).orEmpty().trim().take(300)
+                            if (raw.isBlank()) { clear(); return@LaunchedEffect }
+                            val prefs = kotlinx.coroutines.withTimeoutOrNull(2_000L) {
+                                voiceSearchPreferences.settingsFor(profile).first()
+                            }
+                            if (!isCurrent()) { clear(); return@LaunchedEffect }
+                            val addons = installedAddons.orEmpty()
+                            val query = resolver.parse(raw, addons)
+                            if (prefs?.enabled != true) {
+                                clear()
+                                openSearch(query.title, "Voice autoplay is off. Choose a result or enable it in Layout > Sidebar.")
+                                return@LaunchedEffect
+                            }
+                            Toast.makeText(context, "Looking for your requested title…", Toast.LENGTH_SHORT).show()
+                            val match = resolver.find(query, addons, prefs.providerOrder, voiceCatalogRepository)
+                            if (!isCurrent()) { clear(); return@LaunchedEffect }
+                            clear()
+                            if (match == null) {
+                                openSearch(query.title, "No unique match found in the configured providers. Choose a result.")
+                                return@LaunchedEffect
+                            }
+                            navController.navigate(Screen.Detail.createRoute(
+                                itemId = match.item.id, itemType = match.item.apiType,
+                                addonBaseUrl = match.addon.baseUrl,
+                                returnToHomeOnBack = true, playOnLoad = true
+                            ))
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            if (isCurrent()) {
+                                clear()
+                                Toast.makeText(context, "Unable to complete voice or launcher request.", Toast.LENGTH_LONG).show()
+                            } else clear()
+                        }
                     }
 
                     val pendingLaunch by pendingLaunchIntent.collectAsState()

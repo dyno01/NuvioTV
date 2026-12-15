@@ -177,6 +177,7 @@ private fun LayoutSectionContent(
         LayoutSection.SIDEBAR -> {
             LayoutSidebarSection(uiState, onEvent)
             NavigationTabSettings(viewModel, uiState)
+            LumoraVoiceSettings()
         }
         LayoutSection.CONTINUE_WATCHING -> LayoutContinueWatchingSection(uiState, onEvent)
         LayoutSection.FOCUSED_POSTER -> LayoutFocusedPosterSection(uiState, onEvent)

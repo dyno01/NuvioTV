@@ -1307,6 +1307,13 @@ private fun PlaybackNavHost(
         rootComposable(Screen.Search.route) { backStackEntry ->
             val searchViewModel: com.nuvio.tv.ui.screens.search.SearchViewModel =
                 androidx.hilt.navigation.compose.hiltViewModel(backStackEntry)
+            val voiceQuery by backStackEntry.savedStateHandle.getStateFlow<String?>("lumora_voice_query", null).collectAsState()
+            androidx.compose.runtime.LaunchedEffect(voiceQuery) {
+                val query = voiceQuery ?: return@LaunchedEffect
+                searchViewModel.onEvent(com.nuvio.tv.ui.screens.search.SearchEvent.QueryChanged(query))
+                searchViewModel.onEvent(com.nuvio.tv.ui.screens.search.SearchEvent.SubmitSearch)
+                backStackEntry.savedStateHandle["lumora_voice_query"] = null
+            }
             SearchScreen(
                 viewModel = searchViewModel,
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->

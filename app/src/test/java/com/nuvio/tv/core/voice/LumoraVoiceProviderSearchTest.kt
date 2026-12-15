@@ -25,6 +25,18 @@ class LumoraVoiceProviderSearchTest {
         assertEquals("Zee Talkies", result.title)
         assertEquals(VoiceProviderSearch.key(crown), result.providerKey)
     }
+    @Test fun providerNameSpacingAndDisabledExplicitProvider() {
+        val jio = addon("jio", "Jio TV", false)
+        val result = VoiceProviderSearch.parse("Play Zee Talkies from JioTV", listOf(jio))
+        assertEquals("Zee Talkies", result.title)
+        assertEquals(VoiceProviderSearch.key(jio), result.providerKey)
+        assertEquals(emptyList<Addon>(), VoiceProviderSearch.ordered(listOf(jio), emptyList()))
+    }
+    @Test fun duplicateExplicitProviderNamesAreAmbiguous() {
+        val a = addon("a", "TV")
+        val b = addon("b", "TV")
+        assertEquals(true, VoiceProviderSearch.parse("Play Zee Talkies from TV", listOf(a, b)).ambiguousProvider)
+    }
     @Test fun providerKeysAreStableAndDistinct() {
         val crown = addon("crown", "Crown TV")
         assertEquals(VoiceProviderSearch.key(crown), VoiceProviderSearch.key(crown.copy(baseUrl = crown.baseUrl + "/")))

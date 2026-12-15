@@ -27,12 +27,12 @@ class VoiceSearchPreferences @Inject constructor(
     private val orderKey = stringPreferencesKey("provider_order")
     private fun store(profile: Int) = factory.get(profile, "lumora_voice_search")
 
-    val settings = profiles.activeProfileId.flatMapLatest { profile ->
-        store(profile).data.map { prefs ->
+    fun settingsFor(profile: Int) = store(profile).data.map { prefs ->
             VoiceSearchSettings(prefs[enabledKey] ?: false, prefs[orderKey].orEmpty()
                 .split(',').filter { it.matches(Regex("[a-f0-9]{64}")) }.distinct())
         }
-    }
+
+    val settings = profiles.activeProfileId.flatMapLatest(::settingsFor)
 
     suspend fun setEnabled(enabled: Boolean, profile: Int = profiles.activeProfileId.value) {
         store(profile).edit { it[enabledKey] = enabled }
