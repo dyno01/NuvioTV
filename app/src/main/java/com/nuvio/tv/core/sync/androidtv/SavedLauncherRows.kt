@@ -101,6 +101,7 @@ object SavedLauncherRows {
             existing.filterKeys { it !in keys }.values.flatten().forEach {
                 context.contentResolver.delete(TvContractCompat.buildPreviewProgramUri(it), null, null)
             }
+            var localArt = 0
             desired.forEachIndexed { index, item ->
                 val key = itemKey(profileId, item)
                 val intent = Intent(context, MainActivity::class.java).apply {
@@ -116,9 +117,14 @@ object SavedLauncherRows {
                         else -> TvContractCompat.PreviewPrograms.TYPE_TV_SERIES
                     }).setTitle(item.name).setInternalProviderId(key)
                     .setWeight(MAX_ITEMS - index).setIntentUri(Uri.parse(intent.toUri(Intent.URI_INTENT_SCHEME)))
-                publicArt(item.poster)?.let { program.setPosterArtUri(it) }
+                val cachedArt = SavedLauncherArtwork.artwork(context, key, item, channels)
+                if (cachedArt.scheme == "content") localArt++
+                val art = if (cachedArt.scheme == "content") cachedArt else publicArt(item.logo ?: item.poster) ?: cachedArt
+                program.setPosterArtUri(art).setPosterArtAspectRatio(
+                    if (channels || item.type.equals("tv", true)) TvContractCompat.PreviewPrograms.ASPECT_RATIO_1_1
+                    else TvContractCompat.PreviewPrograms.ASPECT_RATIO_2_3
+                )
                 val values = program.build().toContentValues()
-                if (publicArt(item.poster) == null) values.putNull(TvContractCompat.PreviewPrograms.COLUMN_POSTER_ART_URI)
                 val ids = existing[key].orEmpty()
                 if (ids.isEmpty()) {
                     checkNotNull(context.contentResolver.insert(TvContractCompat.PreviewPrograms.CONTENT_URI, values))
@@ -128,6 +134,8 @@ object SavedLauncherRows {
                 }
             }
             if (desired.isNotEmpty() && requestBrowsable) TvContractCompat.requestChannelBrowsable(context, channelId)
+            SavedLauncherArtwork.prune(context)
+            com.nuvio.tv.core.diagnostics.LumoraDiagnostics.record(context, "launcher_art_cached", localArt)
             com.nuvio.tv.core.diagnostics.LumoraDiagnostics.record(context, "launcher_publish_ok", desired.size)
             desired.size
         }
@@ -136,6 +144,7 @@ object SavedLauncherRows {
     suspend fun remove(context: Context) = withContext(Dispatchers.IO) {
         if (!isSupported(context)) return@withContext
         lock.withLock {
+            SavedLauncherArtwork.clear(context)
             for (channels in listOf(false, true)) {
                 findRow(context, channels)?.let { id ->
                     context.contentResolver.delete(TvContractCompat.buildChannelUri(id), null, null)

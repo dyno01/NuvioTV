@@ -200,6 +200,7 @@ class LibraryViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                com.nuvio.tv.core.diagnostics.LumoraDiagnostics.record(context, "launcher_sync_failed")
                 android.widget.Toast.makeText(context, "Unable to publish TV home rows", android.widget.Toast.LENGTH_SHORT).show()
             } finally { _launcherBusy.value = false }
         }

@@ -15,7 +15,7 @@ import javax.net.ssl.HttpsURLConnection
 /** Opt-in, bounded technical events, deliberately not raw logcat. */
 object LumoraDiagnostics {
     private const val LIMIT = 200
-    private val allowed = setOf("launcher_publish_ok", "launcher_sync_failed", "playback_failure",
+    private val allowed = setOf("launcher_art_cached", "launcher_publish_ok", "launcher_sync_failed", "playback_failure",
         "fallback_started", "voice_request", "diagnostics_enabled")
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("lumora_diagnostics", Context.MODE_PRIVATE)
     fun enabled(context: Context) = prefs(context).getBoolean("enabled", false)
