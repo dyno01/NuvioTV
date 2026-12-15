@@ -16,10 +16,10 @@ class UpdateRepository @Inject constructor(
 
     suspend fun getLatestUpdate(channel: UpdateChannel): Result<AppUpdate> {
         return runCatching {
-            val owner = BuildConfig.GITHUB_OWNER
-            val repo = BuildConfig.GITHUB_REPO
+            val owner = if (LumoraUpdatePolicy.isLumora) "dyno01" else BuildConfig.GITHUB_OWNER
+            val repo = if (LumoraUpdatePolicy.isLumora) "NuvioTV" else BuildConfig.GITHUB_REPO
 
-            val releases = when (channel) {
+            val releases = when (if (LumoraUpdatePolicy.isLumora) UpdateChannel.BETA else channel) {
                 UpdateChannel.STABLE -> {
                     val response = gitHubReleaseApi.getLatestRelease(owner = owner, repo = repo)
                     if (!response.isSuccessful) {
@@ -35,8 +35,8 @@ class UpdateRepository @Inject constructor(
                     response.body() ?: error("Empty GitHub release response")
                 }
             }
-            val releaseWithAsset = ReleaseSelector
-                .eligibleReleases(releases, channel)
+            val releaseWithAsset = (if (LumoraUpdatePolicy.isLumora) LumoraUpdatePolicy.eligible(releases)
+                else ReleaseSelector.eligibleReleases(releases, channel))
                 .firstNotNullOfOrNull { release ->
                     AbiSelector.chooseBestApkAsset(release.assets)?.let { asset ->
                         release to asset

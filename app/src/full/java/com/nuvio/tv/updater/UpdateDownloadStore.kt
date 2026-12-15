@@ -56,6 +56,13 @@ class UpdateDownloadStore @Inject constructor(
         downloadedFileFor(update)?.let { return@withLock Result.success(it) }
         val destination = destinationFor(update)
         apkDownloader.download(update.assetUrl, destination, onProgress)
+            .mapCatching { file ->
+                try {
+                    if (update.assetSizeBytes != null) require(file.length() == update.assetSizeBytes) { "Incomplete update" }
+                    ApkInstaller.verifyUpdate(context, file)
+                    file
+                } catch (e: Exception) { file.delete(); throw e }
+            }
             .onSuccess { file ->
                 updatesDir.listFiles()?.filter { it != file }?.forEach { it.delete() }
                 updatePreferences.setDownloadedUpdate(update.tag, file.absolutePath)

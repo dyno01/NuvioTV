@@ -13,6 +13,22 @@ import java.io.File
 
 object ApkInstaller {
 
+    /** Reject wrong package, downgrade or signing key before handing the file to Android. */
+    @Suppress("DEPRECATION")
+    fun verifyUpdate(context: Context, apkFile: File) {
+        if (!LumoraUpdatePolicy.isLumora) return
+        val pm = context.packageManager
+        val archive = pm.getPackageArchiveInfo(apkFile.absolutePath, android.content.pm.PackageManager.GET_SIGNATURES)
+            ?: error("Invalid update APK")
+        val installed = pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNATURES)
+        require(archive.packageName == context.packageName) { "Update package mismatch" }
+        require(androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(archive) >
+            androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(installed)) { "Update is not newer" }
+        val incoming = archive.signatures.orEmpty().toSet()
+        val current = installed.signatures.orEmpty().toSet()
+        require(incoming.isNotEmpty() && incoming == current) { "Update signing certificate mismatch" }
+    }
+
     /** Install sessions accept dex metadata from Android 9. */
     val supportsDexMetadata: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
@@ -48,6 +64,7 @@ object ApkInstaller {
         background: Boolean,
         withDexMetadata: Boolean = true
     ) {
+        verifyUpdate(context, apkFile)
         val packageInstaller = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
@@ -92,6 +109,7 @@ object ApkInstaller {
      * offers to open it again.
      */
     fun launchSystemInstaller(context: Context, apkFile: File) {
+        verifyUpdate(context, apkFile)
         UpdateRelaunchReceiver.cancelReopen(context)
         val authority = "${BuildConfig.APPLICATION_ID}.fileprovider"
         val uri = FileProvider.getUriForFile(context, authority, apkFile)

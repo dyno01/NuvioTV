@@ -140,7 +140,7 @@ android {
         minSdk = 24
         targetSdk = 36
         versionCode = env("LUMORA_TV_VERSION_CODE")?.toIntOrNull()?.also { require(it >= 1085) } ?: 1085
-        versionName = "1.2.0-beta.6"
+        versionName = env("LUMORA_TV_VERSION_CODE")?.toIntOrNull()?.takeIf { it >= 200000 }?.let { "2.0.${it - 200000}" } ?: "1.2.0-beta.6"
 
         buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
         buildConfigField("String", "INTRODB_API_URL", "\"${localProperties.getProperty("INTRODB_API_URL", "")}\"")

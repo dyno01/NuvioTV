@@ -139,6 +139,13 @@ jobs:
         if: always()
         shell: bash
         run: rm -f "$RUNNER_TEMP/lumora-permanent.p12"
+      - name: Stage verified universal release
+        if: success() && github.ref == 'refs/heads/lumora/launcher-library'
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-lumora-release
+          path: apk-downloads/lumora-universal.apk
+          if-no-files-found: error
       - name: Unit test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -147,3 +154,28 @@ jobs:
           path: |
             app/build/reports/tests/
             app/build/test-results/
+
+  publish-update:
+    needs: verify
+    if: github.ref == 'refs/heads/lumora/launcher-library'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-lumora-release
+          path: verified
+      - name: Publish immutable versioned update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v2.0.${GITHUB_RUN_NUMBER}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::notice::Release already exists; not replacing an existing version."
+            exit 0
+          fi
+          gh release create "$tag" verified/lumora-universal.apk --target "$GITHUB_SHA" --title "Lumora TV 2.0.${GITHUB_RUN_NUMBER}" --notes "Permanently signed universal APK. Verified build of $GITHUB_SHA." --latest
