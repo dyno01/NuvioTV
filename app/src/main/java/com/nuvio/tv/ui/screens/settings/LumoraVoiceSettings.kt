@@ -61,7 +61,8 @@ fun LumoraVoiceSettings(viewModel: LumoraVoiceSettingsViewModel = hiltViewModel(
     key(profile) {
         val prefs by viewModel.settings.collectAsStateWithLifecycle(initialValue = null)
         val addons by viewModel.addons.collectAsStateWithLifecycle(initialValue = emptyList())
-        val current = prefs ?: return@key
+        val current = prefs
+        if (current != null) {
         val ordered = VoiceProviderSearch.ordered(addons, current.providerOrder)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Voice playback", style = MaterialTheme.typography.titleMedium)
@@ -83,6 +84,7 @@ fun LumoraVoiceSettings(viewModel: LumoraVoiceSettingsViewModel = hiltViewModel(
             }
             Button(onClick = { viewModel.reset(profile) }) { Text("Reset provider priority") }
             Text("Say Play Zee Talkies from Crown TV to request one provider. If no unique match is found, choose in Search.", style = MaterialTheme.typography.bodySmall)
+        }
         }
     }
 }

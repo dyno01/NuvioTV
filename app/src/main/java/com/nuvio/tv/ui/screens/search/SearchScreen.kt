@@ -195,7 +195,7 @@ fun SearchScreen(
                     addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 })
             }.isSuccess
-            if (sentPlayback) return@rememberUpdatedState
+            if (!sentPlayback) {
             backToFieldLatched = false
             viewModel.onEvent(SearchEvent.QueryChanged(recognized))
             viewModel.onEvent(SearchEvent.SubmitSearch)
@@ -205,6 +205,7 @@ fun SearchScreen(
             pendingFocusMoveHadExistingSearchRows =
                 uiState.submittedQuery.trim().length >= MIN_SEARCH_QUERY_LENGTH &&
                     uiState.catalogRows.any { it.items.isNotEmpty() }
+            }
         } else {
             Toast.makeText(context, strVoiceNoSpeech, Toast.LENGTH_SHORT).show()
         }
