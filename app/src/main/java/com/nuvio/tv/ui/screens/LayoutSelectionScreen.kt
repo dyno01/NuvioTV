@@ -3,6 +3,13 @@
 package com.nuvio.tv.ui.screens
 
 import com.nuvio.tv.ui.theme.NuvioTheme
+import android.content.res.Configuration
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -61,16 +68,57 @@ fun LayoutSelectionScreen(
     val uiState by viewModel.uiState.collectAsState()
     var selectedLayout by remember { mutableStateOf(HomeLayout.MODERN) }
     val continueFocusRequester = remember { FocusRequester() }
+    val television = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    fun saveLayout() {
+        if (saving) return
+        saving = true
+        scope.launch {
+            try {
+                viewModel.saveOnboardingLayout(selectedLayout)
+                onContinue()
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { android.widget.Toast.makeText(context, "Unable to save layout", android.widget.Toast.LENGTH_SHORT).show() }
+            finally { saving = false }
+        }
+    }
 
     LaunchedEffect(uiState.selectedLayout) {
         selectedLayout = uiState.selectedLayout
     }
 
-    LaunchedEffect(Unit) {
-        continueFocusRequester.requestFocus()
+    LaunchedEffect(television) {
+        if (television) continueFocusRequester.requestFocus()
     }
 
-    Box(
+    if (!television) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(stringResource(R.string.layout_selection_welcome), style = MaterialTheme.typography.headlineLarge, color = NuvioTheme.colors.TextPrimary)
+            Text(stringResource(R.string.layout_selection_subtitle), color = NuvioTheme.colors.TextSecondary)
+            for (layout in listOf(HomeLayout.MODERN, HomeLayout.GRID, HomeLayout.CLASSIC)) {
+                val label = when (layout) {
+                    HomeLayout.MODERN -> stringResource(R.string.layout_modern)
+                    HomeLayout.GRID -> stringResource(R.string.layout_grid)
+                    HomeLayout.CLASSIC -> stringResource(R.string.layout_classic)
+                }
+                val description = when (layout) {
+                    HomeLayout.MODERN -> stringResource(R.string.layout_modern_desc)
+                    HomeLayout.GRID -> stringResource(R.string.layout_grid_desc)
+                    HomeLayout.CLASSIC -> stringResource(R.string.layout_classic_desc)
+                }
+                androidx.compose.material3.OutlinedButton(onClick = { selectedLayout = layout }, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (selectedLayout == layout) "$label ✓" else label)
+                }
+                Text(description, color = NuvioTheme.colors.TextSecondary)
+            }
+            androidx.compose.material3.Button(onClick = ::saveLayout, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.layout_selection_continue))
+            }
+        }
+    } else Box(
         modifier = Modifier
             .fillMaxSize()
     ) {
@@ -130,10 +178,8 @@ fun LayoutSelectionScreen(
 
             // Continue button
             Button(
-                onClick = {
-                    viewModel.onEvent(LayoutSettingsEvent.SelectLayout(selectedLayout))
-                    onContinue()
-                },
+                onClick = ::saveLayout,
+                enabled = !saving,
                 modifier = Modifier
                     .width(200.dp)
                     .height(NuvioTheme.spacing.xxxl)

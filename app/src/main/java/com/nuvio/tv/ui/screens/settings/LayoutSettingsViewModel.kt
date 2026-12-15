@@ -195,6 +195,10 @@ class LayoutSettingsViewModel @Inject constructor(
     private val homeCatalogSettingsSyncService: HomeCatalogSettingsSyncService
 ) : ViewModel() {
 
+    suspend fun saveOnboardingLayout(layout: HomeLayout) {
+        layoutPreferenceDataStore.setLayout(layout)
+    }
+
     val navigationTabs = layoutPreferenceDataStore.navigationTabs
 
     fun moveNavigationTab(route: String, direction: Int) {

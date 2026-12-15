@@ -1,6 +1,14 @@
 package com.nuvio.tv.ui.screens
 
 import com.nuvio.tv.ui.theme.NuvioTheme
+import android.content.res.Configuration
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalContext
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -70,18 +78,47 @@ fun ExperienceModeSelectionScreen(
     val coroutineScope = rememberCoroutineScope()
     val essentialFocusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(Unit) {
-        essentialFocusRequester.requestFocus()
+    val context = LocalContext.current
+    val television = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+    var saving by remember { mutableStateOf(false) }
+    LaunchedEffect(television) {
+        if (television) essentialFocusRequester.requestFocus()
     }
 
     fun choose(mode: ExperienceMode) {
+        if (saving) return
+        saving = true
         coroutineScope.launch {
-            viewModel.choose(mode)
-            onContinue(mode)
+            try {
+                viewModel.choose(mode)
+                onContinue(mode)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                android.widget.Toast.makeText(context, "Unable to save setup. Please try again.", android.widget.Toast.LENGTH_SHORT).show()
+            } finally {
+                saving = false
+            }
         }
     }
 
-    Box(
+    if (!television) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(stringResource(R.string.experience_mode_choose_title), style = MaterialTheme.typography.headlineLarge, color = NuvioTheme.colors.TextPrimary)
+            Text(stringResource(R.string.experience_mode_choose_subtitle), color = NuvioTheme.colors.TextSecondary)
+            androidx.compose.material3.Button(onClick = { choose(ExperienceMode.ESSENTIAL) }, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.experience_mode_essential))
+            }
+            Text(stringResource(R.string.experience_mode_essential_card_subtitle), color = NuvioTheme.colors.TextSecondary)
+            androidx.compose.material3.Button(onClick = { choose(ExperienceMode.ADVANCED) }, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.experience_mode_advanced))
+            }
+            Text(stringResource(R.string.experience_mode_advanced_card_subtitle), color = NuvioTheme.colors.TextSecondary)
+        }
+    } else Box(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 64.dp, vertical = NuvioTheme.spacing.xxxl),

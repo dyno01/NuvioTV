@@ -1,6 +1,10 @@
 package com.nuvio.tv.ui.screens.addon
 
 import com.nuvio.tv.ui.theme.NuvioTheme
+import android.content.res.Configuration
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalConfiguration
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
@@ -54,6 +58,7 @@ fun EssentialAddonSetupScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val keyboardController = LocalSoftwareKeyboardController.current
+    val television = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
 
     DisposableEffect(Unit) {
         onDispose { viewModel.stopQrMode() }
@@ -62,10 +67,37 @@ fun EssentialAddonSetupScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 58.dp, vertical = 42.dp),
+            .padding(horizontal = if (television) 58.dp else 24.dp, vertical = if (television) 42.dp else 24.dp),
         contentAlignment = Alignment.Center
     ) {
-        Column(
+        if (!television) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.essential_addon_setup_title), style = MaterialTheme.typography.headlineLarge, color = NuvioTheme.colors.TextPrimary)
+                Text(stringResource(R.string.essential_addon_setup_subtitle), color = NuvioTheme.colors.TextSecondary)
+                androidx.compose.material3.OutlinedTextField(
+                    value = uiState.installUrl,
+                    onValueChange = viewModel::onInstallUrlChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.addon_install_placeholder)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done)
+                )
+                androidx.compose.material3.Button(
+                    onClick = { viewModel.installAddon(); keyboardController?.hide() },
+                    enabled = !uiState.isInstalling,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(stringResource(if (uiState.isInstalling) R.string.addon_installing else R.string.addon_install_btn)) }
+                if (uiState.error != null) Text(uiState.error.orEmpty(), color = NuvioTheme.colors.Error)
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { viewModel.startQrMode(AddonWebConfigMode.ADDONS_ONLY) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(stringResource(R.string.essential_addon_show_qr)) }
+                androidx.compose.material3.Button(onClick = onSkip, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.essential_addon_continue_for_now))
+                }
+            }
+        } else Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
