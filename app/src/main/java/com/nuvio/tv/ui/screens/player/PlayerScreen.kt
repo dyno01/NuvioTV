@@ -67,6 +67,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
@@ -216,7 +217,10 @@ fun PlayerScreen(
     onPlaybackEnded: ((nextVideoId: String?, nextSeason: Int?, nextEpisode: Int?, exitReason: PlayerExitReason?) -> Unit)? = null,
     onPlayRecommendation: (PostPlayRecommendation, manualSelection: Boolean) -> Unit = { _, _ -> },
     onOpenRecommendationDetails: (PostPlayRecommendation) -> Unit = {},
-    onOpenPartyMedia: (PartyMedia) -> Unit = {}
+    onOpenPartyMedia: (PartyMedia) -> Unit = {},
+    quickSwitchCurrentId: String? = null,
+    quickSwitchCurrentType: String? = null,
+    onQuickSwitch: ((com.nuvio.tv.domain.model.LibraryEntry, Boolean) -> Unit)? = null
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val playerBadges = rememberPlayerBadges(viewModel, uiState)
@@ -261,6 +265,7 @@ fun PlayerScreen(
     var subtitleTimingConsumeNextConfirmKeyUp by remember { mutableStateOf(false) }
     var reportCodeVisible by remember { mutableStateOf(false) }
     var exitDispatched by remember { mutableStateOf(false) }
+    var showQuickSwitch by remember { mutableStateOf(false) }
     var externalHandoffInProgress by remember { mutableStateOf(false) }
     val autoPlayEnabledForBack = playerBackTreatsSkipAsAutoPlay(
         streamAutoPlayMode = uiState.streamAutoPlayMode,
@@ -359,6 +364,7 @@ fun PlayerScreen(
 
     val handleBackPress = handleBackPress@{
         if (externalHandoffInProgress) return@handleBackPress
+        if (showQuickSwitch) { showQuickSwitch = false; return@handleBackPress }
         if (postPlayRecommendationState.canReturnToPlayer && !uiState.playbackEnded) {
             returnToPlayerFromPostPlay()
             viewModel.hideControls()
@@ -858,6 +864,7 @@ fun PlayerScreen(
                     }
                 }
 
+                if (showQuickSwitch) return@onKeyEvent false
                 // When a side panel or dialog is open, let it handle all keys
                 val panelOrDialogOpen = uiState.showEpisodesPanel || uiState.showSourcesPanel || uiState.showPartyPanel ||
                         uiState.showChaptersPanel ||
@@ -870,6 +877,13 @@ fun PlayerScreen(
                         postPlayRecommendationState.isVisible ||
                         uiState.error != null
                 if (panelOrDialogOpen) return@onKeyEvent false
+
+                if (uiState.isLive && !uiState.showControls && !uiState.showPauseOverlay && !uiState.showLoadingOverlay &&
+                    !uiState.showStreamInfoOverlay && !uiState.playbackEnded && partyState.party == null && onQuickSwitch != null &&
+                    keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_UP) showQuickSwitch = true
+                    return@onKeyEvent true
+                }
 
                 if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_UP) {
                     when (keyEvent.nativeKeyEvent.keyCode) {
@@ -1675,6 +1689,7 @@ fun PlayerScreen(
                 onShowChaptersPanel = { viewModel.onEvent(PlayerEvent.OnShowChaptersPanel) },
                 onShowEpisodesPanel = { viewModel.onEvent(PlayerEvent.OnShowEpisodesPanel) },
                 onShowSourcesPanel = { viewModel.onEvent(PlayerEvent.OnShowSourcesPanel) },
+                onShowQuickSwitch = if (partyState.party == null && onQuickSwitch != null) {{ showQuickSwitch = true }} else null,
                 onShowPartyPanel = if (partyAvailable && viewModel.canUseParty) {
                     { viewModel.onEvent(PlayerEvent.OnShowPartyPanel) }
                 } else {
@@ -1734,6 +1749,19 @@ fun PlayerScreen(
                 onBack = { exitPlayer() },
                 skipButtonVisible = skipButtonActuallyVisible
             )
+        }
+
+        if (showQuickSwitch && onQuickSwitch != null && partyState.party == null) {
+            LibraryQuickSwitch(currentId = quickSwitchCurrentId, currentType = quickSwitchCurrentType, live = uiState.isLive,
+                onClose = { showQuickSwitch = false; viewModel.hideControls() },
+                onSelect = { item, manual ->
+                    if (!exitDispatched) {
+                        exitDispatched = true
+                        showQuickSwitch = false
+                        viewModel.stopAndRelease()
+                        onQuickSwitch(item, manual)
+                    }
+                })
         }
 
         // Aspect ratio indicator (floating pill)
@@ -2856,6 +2884,7 @@ private fun PlayerControlsOverlay(
     onShowChaptersPanel: () -> Unit,
     onShowEpisodesPanel: () -> Unit,
     onShowSourcesPanel: () -> Unit,
+    onShowQuickSwitch: (() -> Unit)?,
     onShowPartyPanel: (() -> Unit)?,
     partyActive: Boolean,
     onShowAudioDialog: () -> Unit,
@@ -3138,6 +3167,12 @@ private fun PlayerControlsOverlay(
                             onDownKey = onHideControls,
                             onFocused = onResetHideTimer
                         )
+                    }
+
+                    if (onShowQuickSwitch != null) {
+                        ControlButton(icon = Icons.Default.BookmarkBorder,
+                            contentDescription = "Quick Switch · Saved Library", onClick = onShowQuickSwitch,
+                            upFocusRequester = progressUpTarget, onDownKey = onHideControls, onFocused = onResetHideTimer)
                     }
 
                     ControlButton(

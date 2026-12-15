@@ -1260,6 +1260,15 @@ private fun PlaybackNavHost(
                     )
                 },
                 onOpenPartyMedia = ::openPartyMedia,
+                quickSwitchCurrentId = backStackEntry.arguments?.getString("contentId"),
+                quickSwitchCurrentType = backStackEntry.arguments?.getString("contentType"),
+                onQuickSwitch = { item, manual ->
+                    val playbackRootRoute = postPlayRecommendationPopUpRoute(navController.previousBackStackEntry?.destination?.route)
+                    navController.navigate(Screen.Detail.createRoute(
+                        itemId = item.id, itemType = item.type, addonBaseUrl = item.addonBaseUrl,
+                        returnToHomeOnBack = true, playOnLoad = true, manualSelection = manual
+                    )) { popUpTo(playbackRootRoute) { inclusive = true }; launchSingleTop = true }
+                },
                 onPlaybackErrorBack = {
                     val returnedToStream = popBackToStream()
                     if (!returnedToStream) {
