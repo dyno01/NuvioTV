@@ -57,6 +57,7 @@ class LumoraSavedSync @Inject constructor(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    com.nuvio.tv.core.diagnostics.LumoraDiagnostics.record(context, "launcher_sync_failed")
                     Log.w("LumoraSavedSync", "Unable to refresh launcher rows", e)
                 }
             }

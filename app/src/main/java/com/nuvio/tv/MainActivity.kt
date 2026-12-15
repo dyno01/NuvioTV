@@ -399,6 +399,7 @@ open class MainActivity : ComponentActivity() {
         if (incoming.action == "android.media.action.MEDIA_PLAY_FROM_SEARCH" ||
             incoming.action == "android.media.action.VIDEO_PLAY_FROM_SEARCH" ||
             incoming.getStringExtra(com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.EXTRA_KEY) != null) {
+            com.nuvio.tv.core.diagnostics.LumoraDiagnostics.record(this, "voice_request")
             pendingSavedIntent.value = incoming
         }
     }

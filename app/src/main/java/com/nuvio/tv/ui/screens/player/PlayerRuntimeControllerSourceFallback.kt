@@ -57,6 +57,7 @@ internal fun PlayerRuntimeController.restartSourceFallback(
 
 /** Shows [errorMessage] as the playback error unless the next matching source is tried instead. */
 internal fun PlayerRuntimeController.showErrorUnlessSourceFallback(errorMessage: String) {
+    com.nuvio.tv.core.diagnostics.LumoraDiagnostics.record(context, "playback_failure")
     if (tryFallbackToNextSourceAfterError(errorMessage)) return
     _uiState.update {
         it.copy(
@@ -91,6 +92,7 @@ internal fun PlayerRuntimeController.tryFallbackToNextSourceAfterError(errorMess
     val state = _uiState.value
     val failedAddonName = currentAddonName
     val failedInfoHash = state.currentStreamInfoHash ?: navigationArgs.infoHash
+    com.nuvio.tv.core.diagnostics.LumoraDiagnostics.record(context, "fallback_started")
     sourceFallbackTriedKeys += "url:$failedUrl"
     val season = currentSeason
     val episode = currentEpisode

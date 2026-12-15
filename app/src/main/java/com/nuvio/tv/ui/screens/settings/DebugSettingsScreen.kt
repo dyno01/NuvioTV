@@ -36,6 +36,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Border
@@ -83,6 +84,7 @@ fun DebugSettingsContent(
             contentPadding = PaddingValues(top = NuvioTheme.spacing.md, bottom = NuvioTheme.spacing.xxl),
             verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
         ) {
+            item(key = "lumora_diagnostics") { LumoraDiagnosticsPanel() }
             // ── Popup / Dialog Testing ──
             item(key = "debug_popup_header") {
                 Text(
@@ -544,5 +546,46 @@ private fun DebugSignInCard(
                 }
             }
         )
+    }
+}
+
+
+@Composable
+private fun LumoraDiagnosticsPanel() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val diagnostics = com.nuvio.tv.core.diagnostics.LumoraDiagnostics
+    var enabled by remember { mutableStateOf(diagnostics.enabled(context)) }
+    var endpoint by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Lumora diagnostics", style = MaterialTheme.typography.titleMedium)
+        DebugToggleCard("Collect diagnostics", "Stores up to 200 technical events locally; no account or stream data.", enabled) {
+            diagnostics.setEnabled(context, it)
+            enabled = it
+        }
+        if (enabled) {
+            androidx.tv.material3.Button(onClick = {
+                busy = true
+                scope.launch {
+                    status = runCatching { "Saved to Downloads: " + diagnostics.export(context) }.getOrElse { "Export failed" }
+                    busy = false
+                }
+            }, enabled = !busy) { Text("Export diagnostic report") }
+            InputField(value = endpoint, onValueChange = { endpoint = it }, placeholder = "Trusted HTTPS relay URL")
+            androidx.tv.material3.Button(onClick = {
+                busy = true
+                scope.launch {
+                    status = runCatching {
+                        val code = diagnostics.send(context, endpoint)
+                        if (code in 200..299) "Report submitted (HTTP $code)" else "Submission failed (HTTP $code)"
+                    }.getOrElse { "Submission failed" }
+                    busy = false
+                }
+            }, enabled = !busy && endpoint.startsWith("https://")) { Text("Send report to relay") }
+            androidx.tv.material3.Button(onClick = { diagnostics.clear(context); status = "Local events cleared" }, enabled = !busy) { Text("Clear local events") }
+        }
+        if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
     }
 }

@@ -128,6 +128,7 @@ object SavedLauncherRows {
                 }
             }
             if (desired.isNotEmpty() && requestBrowsable) TvContractCompat.requestChannelBrowsable(context, channelId)
+            com.nuvio.tv.core.diagnostics.LumoraDiagnostics.record(context, "launcher_publish_ok", desired.size)
             desired.size
         }
     }
