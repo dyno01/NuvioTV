@@ -37,7 +37,7 @@ class LumoraSearchProvider : ContentProvider() {
         LumoraSearchIndex.find(term).forEachIndexed { index, entry ->
             val data = Uri.Builder().scheme("content").authority(authority).appendPath("saved")
                 .appendPath(entry.profile.toString()).appendPath(entry.key).build()
-            cursor.addRow(arrayOf(index, entry.title, if (entry.channel) "TV channel" else "Saved library",
+            cursor.addRow(arrayOf<Any?>(index, entry.title, if (entry.channel) "TV channel" else "Saved library",
                 Intent.ACTION_VIEW, data.toString()))
         }
         return cursor

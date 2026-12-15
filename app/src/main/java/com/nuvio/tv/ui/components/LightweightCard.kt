@@ -670,16 +670,15 @@ private class LightweightCardVisualNode(
     private fun DrawScope.drawBorderOutline() {
         val border = focusedBorder
         val borderShape = if (border.shape == DefaultBorderShape) shape else border.shape
-        val strokeWidthPx = border.border.width.toPx()
-        val outlineStroke = borderStroke?.takeIf { it.width == strokeWidthPx }
-            ?: Stroke(width = strokeWidthPx, cap = StrokeCap.Round).also { borderStroke = it }
+        val mainWidth = maxOf(5.dp.toPx(), border.border.width.toPx())
         inset(inset = -border.inset.toPx()) {
-            drawOutline(
-                outline = borderOutlineCache.get(borderShape, size, layoutDirection, this),
-                brush = border.border.brush,
-                alpha = 1f,
-                style = outlineStroke
-            )
+            val outline = borderOutlineCache.get(borderShape, size, layoutDirection, this)
+            drawOutline(outline, color = Color.Black.copy(alpha = 0.95f),
+                style = Stroke(width = mainWidth + 4.dp.toPx(), cap = StrokeCap.Round))
+            drawOutline(outline, color = Color(0xFF22D3EE),
+                style = Stroke(width = mainWidth, cap = StrokeCap.Round))
+            drawOutline(outline, color = Color.White.copy(alpha = 0.9f),
+                style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round))
         }
     }
 }
