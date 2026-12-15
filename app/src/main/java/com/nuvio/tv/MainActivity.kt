@@ -381,6 +381,21 @@ open class MainActivity : ComponentActivity() {
 
     private fun captureSavedIntent(incoming: Intent?) {
         if (incoming == null) return
+        val data = incoming.data
+        if (incoming.action == Intent.ACTION_VIEW && data?.scheme == "content" &&
+            data.authority == packageName + ".lumora.search" && data.pathSegments.size == 3 &&
+            data.pathSegments[0] == "saved") {
+            val profile = data.pathSegments[1].toIntOrNull() ?: return
+            val key = data.pathSegments[2].takeIf { it.matches(Regex("[a-f0-9]{64}")) } ?: return
+            pendingSavedIntent.value = Intent(incoming).putExtra(
+                com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.EXTRA_PROFILE, profile
+            ).putExtra(com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.EXTRA_KEY, key)
+            return
+        }
+        if (incoming.action == Intent.ACTION_SEARCH) {
+            pendingSavedIntent.value = Intent(incoming).setAction("android.media.action.MEDIA_PLAY_FROM_SEARCH")
+            return
+        }
         if (incoming.action == "android.media.action.MEDIA_PLAY_FROM_SEARCH" ||
             incoming.action == "android.media.action.VIDEO_PLAY_FROM_SEARCH" ||
             incoming.getStringExtra(com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.EXTRA_KEY) != null) {

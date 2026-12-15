@@ -709,13 +709,6 @@ class LibraryViewModel @Inject constructor(
                 )
             }.collectLatest { bundle ->
                 val (sourceMode, isSyncing, items, listTabs, persistedSortKey, authState, isTrackingAuthenticated, persistedListKey, persistedTypeKey) = bundle
-                val profile = profileManager.activeProfileId.value
-                if (!isSyncing && launcherSupported && launcherOptIn().getBoolean("enabled_$profile", false) && !_launcherBusy.value) {
-                    runCatching {
-                        com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.publish(context, profile, items, false)
-                        if (profileManager.activeProfileId.value == profile) com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.publish(context, profile, items, true)
-                    }.onFailure { if (it is CancellationException) throw it }
-                }
                 if (_uiState.value.sourceMode != sourceMode || !isTrackingAuthenticated) onCloseManageLists()
                 _uiState.update { current ->
                     val nextSelectedList = when {

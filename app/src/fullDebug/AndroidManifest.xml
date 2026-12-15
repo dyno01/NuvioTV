@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <provider android:name=".core.sync.androidtv.LumoraSearchProvider"
+            android:authorities="${applicationId}.lumora.search"
+            android:exported="true" android:readPermission="android.permission.GLOBAL_SEARCH" />
+        <activity android:name=".MainActivity">
+            <intent-filter><action android:name="android.intent.action.SEARCH" /></intent-filter>
+            <meta-data android:name="android.app.searchable" android:resource="@xml/lumora_searchable" />
+        </activity>
+        <meta-data android:name="android.app.default_searchable" android:value=".MainActivity" />
+    </application>
+</manifest>

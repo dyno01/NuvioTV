@@ -88,7 +88,7 @@ object SavedLauncherRows {
     private fun publicArt(url: String?): Uri? = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
         ?.takeIf { it.scheme == "https" && it.host in setOf("image.tmdb.org", "images.metahub.space", "m.media-amazon.com") && it.encodedQuery == null && it.encodedUserInfo == null && it.fragment == null }
 
-    suspend fun publish(context: Context, profileId: Int, items: List<LibraryEntry>, channels: Boolean): Int = withContext(Dispatchers.IO) {
+    suspend fun publish(context: Context, profileId: Int, items: List<LibraryEntry>, channels: Boolean, requestBrowsable: Boolean = true): Int = withContext(Dispatchers.IO) {
         check(isSupported(context)) { "Android TV launcher rows require Android 8 or later." }
         lock.withLock {
             val desired = items.asSequence().filter { if (channels) isChannel(it) else !isChannel(it) }
@@ -127,7 +127,7 @@ object SavedLauncherRows {
                     ids.drop(1).forEach { context.contentResolver.delete(TvContractCompat.buildPreviewProgramUri(it), null, null) }
                 }
             }
-            if (desired.isNotEmpty()) TvContractCompat.requestChannelBrowsable(context, channelId)
+            if (desired.isNotEmpty() && requestBrowsable) TvContractCompat.requestChannelBrowsable(context, channelId)
             desired.size
         }
     }

@@ -60,6 +60,7 @@ import javax.inject.Inject
 class NuvioApplication : Application(), SingletonImageLoader.Factory {
 
     @Inject lateinit var androidTvChannelSyncService: Lazy<AndroidTvChannelSyncService>
+    @Inject lateinit var lumoraSavedSync: Lazy<com.nuvio.tv.core.sync.androidtv.LumoraSavedSync>
     @Inject lateinit var sentrySettingsDataStore: SentrySettingsDataStore
     @Inject lateinit var imagePerformancePreferences: ImagePerformancePreferences
     @Inject lateinit var simklAnimeIdPreferenceHolder: SimklAnimeIdPreferenceHolder
@@ -75,6 +76,7 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         if (!deferredServicesStarted.compareAndSet(false, true)) return
         appStartupScope.launch {
             androidTvChannelSyncService.get().start()
+            lumoraSavedSync.get().start()
         }
     }
 

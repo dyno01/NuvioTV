@@ -453,7 +453,7 @@ fun LibraryScreen(
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("TV home screen", style = MaterialTheme.typography.titleMedium)
-                        Text("Share saved titles and channels with the TV launcher. Everyone using this TV may see their names. Refresh after changing your library.",
+                        Text("Share saved titles and channels with the TV launcher. Everyone using this TV may see their names in home rows and system search. Updates automatically while the app process is running.",
                             style = MaterialTheme.typography.bodySmall, color = NuvioTheme.colors.TextSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = viewModel::publishLauncherLibrary, enabled = !launcherBusy && !uiState.isLoading && !uiState.isSyncing) {
