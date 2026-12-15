@@ -52,6 +52,8 @@ class LumoraVoiceSettingsViewModel @Inject constructor(
     fun move(addons: List<Addon>, key: String, direction: Int, profileId: Int) =
         write(profileId) { preferences.move(addons, key, direction, profileId) }
     fun togglePin(key: String, profileId: Int) = write(profileId) { preferences.togglePin(key, profileId) }
+    fun moveCatalog(addons: List<Addon>, key: String, direction: Int, profileId: Int) =
+        write(profileId) { preferences.moveCatalog(addons, key, direction, profileId) }
     fun reset(profileId: Int) = write(profileId) { preferences.reset(profileId) }
 }
 
@@ -81,6 +83,21 @@ fun LumoraVoiceSettings(viewModel: LumoraVoiceSettingsViewModel = hiltViewModel(
                         Button(onClick = { viewModel.togglePin(providerKey, profile) }) { Text(if (providerKey in current.pinnedProviders) "Unpin" else "Pin") }
                         Button(onClick = { viewModel.move(addons, providerKey, -1, profile) }, enabled = index > 0) { Text("↑") }
                         Button(onClick = { viewModel.move(addons, providerKey, 1, profile) }, enabled = index < ordered.lastIndex) { Text("↓") }
+                    }
+                }
+            }
+            Text("Live TV source priority", style = MaterialTheme.typography.titleMedium)
+            Text("Order individual TV catalogues within bridge add-ons.", style = MaterialTheme.typography.bodySmall)
+            val sources = VoiceProviderSearch.orderedCatalogs(addons, current.catalogOrder)
+                .filter { VoiceProviderSearch.isLive(it.second.type) }
+            sources.forEachIndexed { index, (addon, catalog) ->
+                val sourceKey = VoiceProviderSearch.catalogKey(addon, catalog)
+                key(sourceKey) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("${index + 1}. ${VoiceProviderSearch.catalogName(catalog)}", modifier = Modifier.weight(1f))
+                        Button(onClick = { viewModel.moveCatalog(addons, sourceKey, -1, profile) }, enabled = index > 0) { Text("↑") }
+                        Button(onClick = { viewModel.moveCatalog(addons, sourceKey, 1, profile) }, enabled = index < sources.lastIndex) { Text("↓") }
                     }
                 }
             }

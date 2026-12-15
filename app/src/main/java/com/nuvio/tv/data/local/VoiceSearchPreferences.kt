@@ -16,7 +16,8 @@ import javax.inject.Singleton
 data class VoiceSearchSettings(
     val enabled: Boolean = false,
     val providerOrder: List<String> = emptyList(),
-    val pinnedProviders: Set<String> = emptySet()
+    val pinnedProviders: Set<String> = emptySet(),
+    val catalogOrder: List<String> = emptyList()
 )
 
 @Singleton
@@ -28,12 +29,14 @@ class VoiceSearchPreferences @Inject constructor(
     private val enabledKey = booleanPreferencesKey("enabled")
     private val pinKey = stringPreferencesKey("pinned_providers")
     private val orderKey = stringPreferencesKey("provider_order")
+    private val catalogOrderKey = stringPreferencesKey("catalog_order")
     private fun store(profile: Int) = factory.get(profile, "lumora_voice_search")
 
     fun settingsFor(profile: Int) = store(profile).data.map { prefs ->
             VoiceSearchSettings(prefs[enabledKey] ?: false, prefs[orderKey].orEmpty()
                 .split(',').filter { it.matches(Regex("[a-f0-9]{64}")) }.distinct(),
-                prefs[pinKey].orEmpty().split(',').filter { it.matches(Regex("[a-f0-9]{64}")) }.toSet())
+                prefs[pinKey].orEmpty().split(',').filter { it.matches(Regex("[a-f0-9]{64}")) }.toSet(),
+                prefs[catalogOrderKey].orEmpty().split(',').filter { it.matches(Regex("[a-f0-9]{64}")) }.distinct())
         }
 
     val settings = profiles.activeProfileId.flatMapLatest(::settingsFor)
@@ -73,7 +76,24 @@ class VoiceSearchPreferences @Inject constructor(
         }
     }
 
+    suspend fun catalogPriority(): List<String> = settingsFor(profiles.activeProfileId.value).first().catalogOrder
+
+    suspend fun moveCatalog(addons: List<Addon>, key: String, direction: Int, profile: Int) {
+        if (direction !in listOf(-1, 1)) return
+        store(profile).edit { prefs ->
+            val order = VoiceProviderSearch.orderedCatalogs(addons, prefs[catalogOrderKey].orEmpty().split(','))
+                .filter { VoiceProviderSearch.isLive(it.second.type) }
+                .map { VoiceProviderSearch.catalogKey(it.first, it.second) }.distinct().toMutableList()
+            val index = order.indexOf(key)
+            if (index < 0 || index + direction !in order.indices) return@edit
+            val other = order[index + direction]
+            order[index + direction] = order[index]
+            order[index] = other
+            prefs[catalogOrderKey] = order.joinToString(",")
+        }
+    }
+
     suspend fun reset(profile: Int = profiles.activeProfileId.value) {
-        store(profile).edit { it.remove(orderKey) }
+        store(profile).edit { it.remove(orderKey); it.remove(catalogOrderKey) }
     }
 }
