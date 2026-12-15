@@ -182,6 +182,8 @@ class LibraryViewModel @Inject constructor(
     val launcherSupported: Boolean
         get() = com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.isSupported(context)
 
+    private fun launcherOptIn() = context.getSharedPreferences("lumora_launcher_optin", Context.MODE_PRIVATE)
+
     fun publishLauncherLibrary() {
         if (!launcherSupported || !_launcherBusy.compareAndSet(false, true)) return
         val profile = profileManager.activeProfileId.value
@@ -193,6 +195,7 @@ class LibraryViewModel @Inject constructor(
                 val library = publisher.publish(context, profile, items, false)
                 check(profileManager.activeProfileId.value == profile)
                 val channels = publisher.publish(context, profile, items, true)
+                launcherOptIn().edit().putBoolean("enabled_$profile", true).apply()
                 android.widget.Toast.makeText(context, "TV home: $library saved items, $channels channels. Enable rows if prompted.", android.widget.Toast.LENGTH_LONG).show()
             } catch (e: CancellationException) {
                 throw e
@@ -205,6 +208,7 @@ class LibraryViewModel @Inject constructor(
         if (!_launcherBusy.compareAndSet(false, true)) return
         viewModelScope.launch {
             try {
+                launcherOptIn().edit().putBoolean("enabled_${profileManager.activeProfileId.value}", false).apply()
                 com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.remove(context)
                 android.widget.Toast.makeText(context, "TV home rows removed", android.widget.Toast.LENGTH_SHORT).show()
             } catch (e: CancellationException) {
@@ -705,6 +709,13 @@ class LibraryViewModel @Inject constructor(
                 )
             }.collectLatest { bundle ->
                 val (sourceMode, isSyncing, items, listTabs, persistedSortKey, authState, isTrackingAuthenticated, persistedListKey, persistedTypeKey) = bundle
+                val profile = profileManager.activeProfileId.value
+                if (!isSyncing && launcherSupported && launcherOptIn().getBoolean("enabled_$profile", false) && !_launcherBusy.value) {
+                    runCatching {
+                        com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.publish(context, profile, items, false)
+                        if (profileManager.activeProfileId.value == profile) com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.publish(context, profile, items, true)
+                    }.onFailure { if (it is CancellationException) throw it }
+                }
                 if (_uiState.value.sourceMode != sourceMode || !isTrackingAuthenticated) onCloseManageLists()
                 _uiState.update { current ->
                     val nextSelectedList = when {

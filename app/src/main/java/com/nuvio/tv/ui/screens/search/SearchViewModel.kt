@@ -59,6 +59,7 @@ class SearchViewModel @Inject constructor(
     private val watchedSeriesStateHolder: com.nuvio.tv.data.local.WatchedSeriesStateHolder,
     val posterOptions: com.nuvio.tv.ui.components.posteroptions.PosterOptionsController,
     private val serverCatalog: ServerCatalog,
+    private val lumoraProviderPreferences: com.nuvio.tv.data.local.VoiceSearchPreferences,
     @ApplicationContext private val context: Context
 ) : ViewModel() {
 
@@ -910,7 +911,7 @@ class SearchViewModel @Inject constructor(
     }
 
     private suspend fun searchAddons(): List<Addon> =
-        addonRepository.getInstalledAddons().first().enabledAddons() + serverCatalog.searchAddons.first()
+        lumoraProviderPreferences.prioritize(addonRepository.getInstalledAddons().first().enabledAddons()) + serverCatalog.searchAddons.first()
 
     private suspend fun loadDiscoverCatalogs() {
         if (_uiState.value.discoverLocation == DiscoverLocation.OFF) return

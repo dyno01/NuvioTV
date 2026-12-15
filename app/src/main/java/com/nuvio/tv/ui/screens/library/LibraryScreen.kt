@@ -479,7 +479,24 @@ fun LibraryScreen(
                 }
             }
 
-            if (uiState.visibleItems.isEmpty()) {
+            val favouriteChannels = uiState.allItems.filter { it.type.equals("channel", true) }
+            if (favouriteChannels.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text("Favourite channels", style = MaterialTheme.typography.titleMedium)
+                }
+                items(favouriteChannels, key = { "favourite:${it.id}:${it.addonBaseUrl}" }) { channel ->
+                    GridContentCard(
+                        item = channel.toMetaPreview(),
+                        posterCardStyle = posterCardStyle,
+                        isWatched = false,
+                        isInLibrary = true,
+                        showLabel = true,
+                        onClick = { onNavigateToDetail(channel.id, channel.type, channel.addonBaseUrl) },
+                        onLongPress = { viewModel.posterOptions.show(channel.toMetaPreview(), channel.addonBaseUrl) }
+                    )
+                }
+            }
+            if (uiState.visibleItems.isEmpty() && favouriteChannels.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     val title = when {
                         uiState.sourceMode == LibrarySourceMode.TRAKT && !uiState.isTrackingAuthenticated -> stringResource(R.string.library_empty_trakt_not_auth_title)
@@ -503,7 +520,7 @@ fun LibraryScreen(
                 }
             }
 
-            items(uiState.visibleItems, key = { "${it.type}:${it.id}" }) { item ->
+            items(uiState.visibleItems.filterNot { it.type.equals("channel", true) }, key = { "${it.type}:${it.id}" }) { item ->
                 val focusKey = "${item.type}:${item.id}"
                 val isSeries = item.type.equals("series", ignoreCase = true) || item.type.equals("tv", ignoreCase = true)
                 val previewForLongPress = remember(item) {

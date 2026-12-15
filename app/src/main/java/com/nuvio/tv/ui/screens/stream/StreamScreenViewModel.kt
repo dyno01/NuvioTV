@@ -107,6 +107,7 @@ class StreamScreenViewModel @Inject constructor(
     private val torrentService: TorrentService,
     private val usenetSourceSettings: com.nuvio.tv.core.usenet.UsenetSourceSettings,
     private val serverStreams: ServerStreams,
+    private val lumoraProviderPreferences: com.nuvio.tv.data.local.VoiceSearchPreferences,
     private val serverPlayback: ServerPlayback,
     party: com.nuvio.tv.core.party.PartyRepository,
     profileManager: com.nuvio.tv.core.profile.ProfileManager,
@@ -590,7 +591,7 @@ class StreamScreenViewModel @Inject constructor(
             val installedAddons = if (isNativeServerRequest) {
                 emptyList()
             } else {
-                addonRepository.getInstalledAddons().first().enabledAddons()
+                lumoraProviderPreferences.prioritize(addonRepository.getInstalledAddons().first().enabledAddons(), playbackProfileId)
             }
             val installedAddonOrder = installedAddons.map { it.displayName }
             val usenetAddonsAbove = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

@@ -59,7 +59,8 @@ fun PosterOptionsDialog(
     onDismiss: () -> Unit,
     onDetails: () -> Unit,
     onToggleLibrary: () -> Unit,
-    onToggleWatched: () -> Unit
+    onToggleWatched: () -> Unit,
+    isChannel: Boolean = false
 ) {
     val primaryFocusRequester = remember { FocusRequester() }
 
@@ -95,7 +96,9 @@ fun PosterOptionsDialog(
             )
         ) {
             Text(
-                if (showManageLists) {
+                if (isChannel && !showManageLists) {
+                    if (isInLibrary) "Unpin channel" else "Pin channel"
+                } else if (showManageLists) {
                     stringResource(R.string.library_manage_lists)
                 } else {
                     if (isInLibrary) {
@@ -236,6 +239,7 @@ fun PosterOptionsHost(
         PosterOptionsDialog(
             title = target.name,
             isInLibrary = state.isInLibrary,
+            isChannel = target.apiType.equals("channel", true),
             isLibraryPending = state.isLibraryPending,
             showManageLists = state.librarySourceMode != LibrarySourceMode.LOCAL,
             isWatched = state.isWatched,

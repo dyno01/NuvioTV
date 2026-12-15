@@ -9,6 +9,7 @@ import com.nuvio.tv.domain.model.Addon
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -36,6 +37,12 @@ class VoiceSearchPreferences @Inject constructor(
         }
 
     val settings = profiles.activeProfileId.flatMapLatest(::settingsFor)
+
+    suspend fun prioritize(addons: List<Addon>, profile: Int = profiles.activeProfileId.value): List<Addon> {
+        val prefs = settingsFor(profile).first()
+        val orderedKeys = (prefs.providerOrder.filter { it in prefs.pinnedProviders } + prefs.pinnedProviders + prefs.providerOrder).distinct()
+        return VoiceProviderSearch.ordered(addons, orderedKeys)
+    }
 
     suspend fun setEnabled(enabled: Boolean, profile: Int = profiles.activeProfileId.value) {
         store(profile).edit { it[enabledKey] = enabled }
