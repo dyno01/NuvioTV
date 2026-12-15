@@ -1190,7 +1190,7 @@ open class MainActivity : ComponentActivity() {
                                 return@LaunchedEffect
                             }
                             Toast.makeText(context, "Looking for your requested title…", Toast.LENGTH_SHORT).show()
-                            val match = resolver.find(query, addons, prefs.providerOrder, voiceCatalogRepository)
+                            val match = resolver.find(query, addons, (prefs.providerOrder.filter { it in prefs.pinnedProviders } + prefs.pinnedProviders + prefs.providerOrder).distinct(), voiceCatalogRepository)
                             if (!isCurrent()) { clear(); return@LaunchedEffect }
                             clear()
                             if (match == null) {

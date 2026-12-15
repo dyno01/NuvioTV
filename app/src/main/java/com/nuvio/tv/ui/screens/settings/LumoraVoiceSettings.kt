@@ -51,6 +51,7 @@ class LumoraVoiceSettingsViewModel @Inject constructor(
     fun enable(enabled: Boolean, profileId: Int) = write(profileId) { preferences.setEnabled(enabled, profileId) }
     fun move(addons: List<Addon>, key: String, direction: Int, profileId: Int) =
         write(profileId) { preferences.move(addons, key, direction, profileId) }
+    fun togglePin(key: String, profileId: Int) = write(profileId) { preferences.togglePin(key, profileId) }
     fun reset(profileId: Int) = write(profileId) { preferences.reset(profileId) }
 }
 
@@ -63,7 +64,7 @@ fun LumoraVoiceSettings(viewModel: LumoraVoiceSettingsViewModel = hiltViewModel(
         val addons by viewModel.addons.collectAsStateWithLifecycle(initialValue = emptyList())
         val current = prefs
         if (current != null) {
-        val ordered = VoiceProviderSearch.ordered(addons, current.providerOrder)
+        val ordered = VoiceProviderSearch.ordered(addons, current.providerOrder).sortedBy { if (VoiceProviderSearch.key(it) in current.pinnedProviders) 0 else 1 }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Voice playback", style = MaterialTheme.typography.titleMedium)
             Text("Say Play Zee Talkies using the Search microphone. Provider priority applies to exact matches.", style = MaterialTheme.typography.bodySmall)
@@ -77,6 +78,7 @@ fun LumoraVoiceSettings(viewModel: LumoraVoiceSettingsViewModel = hiltViewModel(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("${index + 1}. ${addon.displayName}", modifier = Modifier.weight(1f))
+                        Button(onClick = { viewModel.togglePin(providerKey, profile) }) { Text(if (providerKey in current.pinnedProviders) "Unpin" else "Pin") }
                         Button(onClick = { viewModel.move(addons, providerKey, -1, profile) }, enabled = index > 0) { Text("↑") }
                         Button(onClick = { viewModel.move(addons, providerKey, 1, profile) }, enabled = index < ordered.lastIndex) { Text("↓") }
                     }

@@ -14,7 +14,8 @@ import javax.inject.Singleton
 
 data class VoiceSearchSettings(
     val enabled: Boolean = false,
-    val providerOrder: List<String> = emptyList()
+    val providerOrder: List<String> = emptyList(),
+    val pinnedProviders: Set<String> = emptySet()
 )
 
 @Singleton
@@ -24,12 +25,14 @@ class VoiceSearchPreferences @Inject constructor(
     private val profiles: ProfileManager
 ) {
     private val enabledKey = booleanPreferencesKey("enabled")
+    private val pinKey = stringPreferencesKey("pinned_providers")
     private val orderKey = stringPreferencesKey("provider_order")
     private fun store(profile: Int) = factory.get(profile, "lumora_voice_search")
 
     fun settingsFor(profile: Int) = store(profile).data.map { prefs ->
             VoiceSearchSettings(prefs[enabledKey] ?: false, prefs[orderKey].orEmpty()
-                .split(',').filter { it.matches(Regex("[a-f0-9]{64}")) }.distinct())
+                .split(',').filter { it.matches(Regex("[a-f0-9]{64}")) }.distinct(),
+                prefs[pinKey].orEmpty().split(',').filter { it.matches(Regex("[a-f0-9]{64}")) }.toSet())
         }
 
     val settings = profiles.activeProfileId.flatMapLatest(::settingsFor)
@@ -49,6 +52,15 @@ class VoiceSearchPreferences @Inject constructor(
             ordered[index] = ordered[index + direction]
             ordered[index + direction] = old
             prefs[orderKey] = ordered.joinToString(",")
+        }
+    }
+
+    suspend fun togglePin(key: String, profile: Int = profiles.activeProfileId.value) {
+        if (!key.matches(Regex("[a-f0-9]{64}"))) return
+        store(profile).edit { prefs ->
+            val pins = prefs[pinKey].orEmpty().split(',').filter { it.matches(Regex("[a-f0-9]{64}")) }.toMutableSet()
+            if (!pins.add(key)) pins.remove(key)
+            prefs[pinKey] = pins.joinToString(",")
         }
     }
 
