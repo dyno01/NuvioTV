@@ -20,7 +20,11 @@ object LumoraSearchIndex {
             .distinctBy { SavedLauncherRows.itemKey(profile, it) }
             .map { Entry(profile, SavedLauncherRows.itemKey(profile, it), it.name, SavedLauncherRows.isChannel(it)) }
     }
-    fun find(query: String): List<Entry> = entries.filter { it.title.contains(query, ignoreCase = true) }.take(30)
+    fun find(query: String): List<Entry> = entries.filter { entry ->
+        val term = com.nuvio.tv.core.voice.VoiceProviderSearch.titleKey(query)
+        term.isNotBlank() && com.nuvio.tv.core.voice.VoiceProviderSearch.titleKey(entry.title).contains(term)
+    }.sortedBy { if (com.nuvio.tv.core.voice.VoiceProviderSearch.titleKey(it.title) ==
+        com.nuvio.tv.core.voice.VoiceProviderSearch.titleKey(query)) 0 else 1 }.take(30)
 }
 
 class LumoraSearchProvider : ContentProvider() {

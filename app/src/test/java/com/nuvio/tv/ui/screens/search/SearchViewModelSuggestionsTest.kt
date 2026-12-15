@@ -484,7 +484,7 @@ class SearchViewModelSuggestionsTest {
             watchedSeriesStateHolder = watchedSeries,
             posterOptions = mockk<PosterOptionsController>(relaxed = true),
             serverCatalog = mockk { every { searchAddons } returns flowOf(emptyList()) },
-            lumoraProviderPreferences = mockk { io.mockk.coEvery { prioritize(any()) } answers { firstArg() } },
+            lumoraProviderPreferences = mockk { io.mockk.coEvery { prioritize(any()) } answers { firstArg() }; io.mockk.coEvery { catalogPriority() } returns emptyList() },
             context = mockk<Context>(relaxed = true)
         )
     }

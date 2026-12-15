@@ -389,7 +389,7 @@ open class MainActivity : ComponentActivity() {
             val key = data.pathSegments[2].takeIf { it.matches(Regex("[a-f0-9]{64}")) } ?: return
             pendingSavedIntent.value = Intent(incoming).putExtra(
                 com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.EXTRA_PROFILE, profile
-            ).putExtra(com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.EXTRA_KEY, key)
+            ).putExtra(com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.EXTRA_KEY, key).putExtra("lumora_search_result", true)
             return
         }
         if (incoming.action == Intent.ACTION_SEARCH) {
@@ -1186,7 +1186,7 @@ open class MainActivity : ComponentActivity() {
                                 } else {
                                     navController.navigate(Screen.Detail.createRoute(
                                         itemId = item.id, itemType = item.type, addonBaseUrl = item.addonBaseUrl,
-                                        returnToHomeOnBack = true, playOnLoad = publisher.isChannel(item)
+                                        returnToHomeOnBack = true, playOnLoad = publisher.isChannel(item) || request.getBooleanExtra("lumora_search_result", false)
                                     ))
                                 }
                                 return@LaunchedEffect

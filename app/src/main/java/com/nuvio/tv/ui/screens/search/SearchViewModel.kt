@@ -1182,16 +1182,20 @@ class SearchViewModel @Inject constructor(
         return filtered.firstOrNull { it.key == preferredKey } ?: filtered.firstOrNull()
     }
 
-    private fun buildSearchTargets(addons: List<Addon>): List<Pair<Addon, CatalogDescriptor>> {
+    private suspend fun buildSearchTargets(addons: List<Addon>): List<Pair<Addon, CatalogDescriptor>> {
         val allSearchTargets = addons.flatMap { addon ->
             addon.catalogs
                 .filter { catalog -> catalog.isSearchable() ||
-                    (catalog.apiType.equals("channel", ignoreCase = true) &&
+                    (com.nuvio.tv.core.voice.VoiceProviderSearch.isLive(catalog.type) &&
                         catalog.extra.none { it.isRequired } && catalog.extraRequired.isEmpty()) }
                 .map { catalog -> addon to catalog }
         }
 
-        return allSearchTargets
+        val rank = lumoraProviderPreferences.catalogPriority().withIndex().associate { it.value to it.index }
+        return allSearchTargets.sortedWith(compareBy<Pair<Addon, CatalogDescriptor>>(
+            { if (com.nuvio.tv.core.voice.VoiceProviderSearch.isLive(it.second.type)) 0 else 1 },
+            { rank[com.nuvio.tv.core.voice.VoiceProviderSearch.catalogKey(it.first, it.second)] ?: Int.MAX_VALUE }
+        ))
     }
 
     /**
