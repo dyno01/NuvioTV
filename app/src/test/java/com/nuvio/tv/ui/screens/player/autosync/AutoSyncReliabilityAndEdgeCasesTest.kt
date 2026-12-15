@@ -346,7 +346,10 @@ class AutoSyncReliabilityAndEdgeCasesTest {
         serveMkvAndSrt(mkv2, "/unflagged-forced.mkv", buildSrt(shiftCues(unflagged, 6_150L)), "/unflagged-ext.srt") { mkvUrl, srtUrl ->
             val resolved = AutomaticSubtitleSync.findTimelineRetime(mkvUrl, srtUrl, emptyMap(), preferredLanguage = "en")!!
             assertTrue(resolved.timeline.confident)
-            assertTrue(abs(resolved.timeline.alignmentInterceptMs + 6_150.0) <= 30.0)
+            assertTrue(
+                "Expected -6150 ms for unflagged forced subtitles, got ${resolved.timeline.alignmentInterceptMs} (${resolved.timeline.alignmentSource})",
+                abs(resolved.timeline.alignmentInterceptMs + 6_150.0) <= 30.0
+            )
         }
     }
 

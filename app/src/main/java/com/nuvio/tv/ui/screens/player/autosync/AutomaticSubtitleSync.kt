@@ -866,10 +866,19 @@ internal object AutomaticSubtitleSync {
                     AutoSyncTimelineRetimer.prepareUnitActivity(loaded.cues)
                 }
 
+                // A sparse external may correspond exactly to an embedded forced track even
+                // when the latter has no forced flag or label. Do not let a plausible dense
+                // reference match prevent evaluation of a similarly sized, full-span peer.
+                val comparableSparseTracks = forcedFallbackTracks.filter { track ->
+                    referenceCueRatio(track, loaded.cues) >= 0.65 &&
+                        minOf(referenceSpanMs(track.cues), referenceSpanMs(loaded.cues)).toDouble() /
+                        maxOf(referenceSpanMs(track.cues), referenceSpanMs(loaded.cues), 1L) >= 0.80
+                }
+                val candidateReferences = (referenceTracks + comparableSparseTracks).distinctBy { it.key }
                 val preflightResult = if (targetActivity != null) {
                     withContext(autoSyncDispatcher) {
                         AutoSyncDelayPreflight.evaluate(
-                            referenceTracks = referenceTracks,
+                            referenceTracks = candidateReferences,
                             target = loaded.cues,
                             referenceActivityCache = referenceActivityCache,
                             preparedTargetActivity = targetActivity,
@@ -887,7 +896,7 @@ internal object AutomaticSubtitleSync {
                 val rankedReferences = withContext(autoSyncDispatcher) {
                     rankReferenceCandidates(
                         target = loaded.cues,
-                        referenceTracks = referenceTracks,
+                        referenceTracks = candidateReferences,
                         preferredReferenceKey = preflight?.referenceKey,
                     )
                 }
@@ -1084,6 +1093,13 @@ internal object AutomaticSubtitleSync {
                 match: TimelineRetimeMatch,
             ): Boolean {
                 if (match.partial || match.track.sampled) return false
+                // Complete the comparable sparse-peer checks before accepting a dense match.
+                // They are few, and a count/span match can disambiguate a forced subtitle.
+                if (family.rankedReferences.any { ranked ->
+                    forcedFallbackTracks.any { it.key == ranked.track.key } &&
+                        (queuedPairs.any { it.family === family && it.rankedReference.track.key == ranked.track.key } ||
+                            activePairFamilies.values.any { it === family })
+                }) return false
                 if (isExceptionalMatch(match)) return true
                 // In progressive mode, or while more downloads/candidates are still pending,
                 // never settle early on a merely "good" match.
