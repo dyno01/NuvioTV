@@ -1263,11 +1263,21 @@ private fun PlaybackNavHost(
                 quickSwitchCurrentId = backStackEntry.arguments?.getString("contentId"),
                 quickSwitchCurrentType = backStackEntry.arguments?.getString("contentType"),
                 onQuickSwitch = { item, manual ->
-                    val playbackRootRoute = postPlayRecommendationPopUpRoute(navController.previousBackStackEntry?.destination?.route)
+                    // A Detail destination's ViewModel captures itemId from SavedStateHandle
+                    // at construction. Reusing that destination via singleTop can keep the
+                    // previous channel's ViewModel, metadata and autoplay state alive.
+                    val playbackRootRoute = quickSwitchPopUpRoute(
+                        navController.currentBackStack.value.mapNotNull { it.destination.route }
+                    )
                     navController.navigate(Screen.Detail.createRoute(
                         itemId = item.id, itemType = item.type, addonBaseUrl = item.addonBaseUrl,
-                        returnToHomeOnBack = true, playOnLoad = true, manualSelection = manual
-                    )) { popUpTo(playbackRootRoute) { inclusive = true }; launchSingleTop = true }
+                        returnToHomeOnBack = backStackEntry.arguments?.getString("returnToHomeOnBack")?.toBooleanStrictOrNull() == true,
+                        heroBackdropUrl = item.background, playOnLoad = true, manualSelection = manual
+                    )) {
+                        popUpTo(playbackRootRoute) { inclusive = true }
+                        launchSingleTop = false
+                        restoreState = false
+                    }
                 },
                 onPlaybackErrorBack = {
                     val returnedToStream = popBackToStream()
