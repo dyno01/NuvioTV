@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -32,6 +33,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.focusable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.GridView
+import coil3.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.DropdownMenu
@@ -148,6 +153,9 @@ fun LibraryScreen(
     val scope = rememberCoroutineScope()
     var showDeleteConfirm by remember(uiState.showManageDialog) { mutableStateOf(false) }
     var expandedPicker by remember { mutableStateOf<String?>(null) }
+    val layoutContext = LocalContext.current
+    val layoutPrefs = remember(layoutContext) { layoutContext.getSharedPreferences("lumora_library_layout", android.content.Context.MODE_PRIVATE) }
+    var listLayout by rememberSaveable { mutableStateOf(layoutPrefs.getBoolean("list", false)) }
     var selectedViewMode by rememberSaveable { mutableStateOf(LibraryViewMode.Saved) }
     val servers by serversViewModel.servers.collectAsState()
     val serverShelves by serversViewModel.shelves.collectAsState()
@@ -305,7 +313,7 @@ fun LibraryScreen(
     val globalLandscape = com.nuvio.tv.ui.components.LocalLandscapePosterMode.current
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(
+        columns = if (viewMode == LibraryViewMode.Saved && listLayout) GridCells.Fixed(1) else GridCells.Adaptive(
             minSize = if (globalLandscape) posterCardStyle.height else posterCardStyle.width
         ),
         state = gridState,
@@ -393,6 +401,18 @@ fun LibraryScreen(
                                     stringResource(R.string.cloud_library_refresh)
                                 }
                             )
+                        }
+                    }
+                } else if (viewMode == LibraryViewMode.Saved) {
+                    {
+                        Button(onClick = {
+                            listLayout = !listLayout
+                            layoutPrefs.edit().putBoolean("list", listLayout).apply()
+                        }) {
+                            Icon(if (listLayout) Icons.Default.GridView else Icons.Default.List,
+                                contentDescription = if (listLayout) "Grid view" else "List view")
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (listLayout) "Grid view" else "List view")
                         }
                     }
                 } else {
@@ -485,7 +505,11 @@ fun LibraryScreen(
                     Text("Favourite channels", style = MaterialTheme.typography.titleMedium)
                 }
                 items(favouriteChannels, key = { "favourite:${it.id}:${it.addonBaseUrl}" }) { channel ->
-                    GridContentCard(
+                    if (listLayout) LumoraLibraryListRow(
+                        item = channel,
+                        onClick = { onNavigateToDetail(channel.id, channel.type, channel.addonBaseUrl) },
+                        onOptions = { viewModel.posterOptions.show(channel.toMetaPreview(), channel.addonBaseUrl) }
+                    ) else GridContentCard(
                         item = channel.toMetaPreview(),
                         posterCardStyle = posterCardStyle,
                         isWatched = false,
@@ -526,7 +550,15 @@ fun LibraryScreen(
                 val previewForLongPress = remember(item) {
                     item.toMetaPreview().copy(posterShape = PosterShape.POSTER)
                 }
-                GridContentCard(
+                if (listLayout) LumoraLibraryListRow(
+                    item = item,
+                    focusRequester = posterFocusRequesters[focusKey],
+                    onClick = {
+                        lastFocusedPosterKey = focusKey
+                        onNavigateToDetail(item.id, item.type, item.addonBaseUrl)
+                    },
+                    onOptions = { viewModel.posterOptions.show(previewForLongPress, item.addonBaseUrl) }
+                ) else GridContentCard(
                     item = previewForLongPress,
                     posterCardStyle = posterCardStyle,
                     isWatched = if (isSeries) item.id in watchedSeriesIds else item.id in watchedMovieIds,
@@ -1607,6 +1639,57 @@ private fun ConfirmDeleteDialog(
             )
         ) {
             Text(stringResource(R.string.library_list_delete))
+        }
+    }
+}
+
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun LumoraLibraryListRow(
+    item: com.nuvio.tv.domain.model.LibraryEntry,
+    onClick: () -> Unit,
+    onOptions: () -> Unit,
+    focusRequester: FocusRequester? = null
+) {
+    val shape = RoundedCornerShape(12.dp)
+    var longPressed by remember(item.id) { mutableStateOf(false) }
+    com.nuvio.tv.ui.components.LightweightCard(
+        onClick = onClick,
+        shape = shape,
+        containerColor = NuvioTheme.colors.BackgroundCard,
+        focusedBorder = Border(border = BorderStroke(5.dp, Color(0xFF22D3EE)), shape = shape),
+        focusedScale = 1.01f,
+        onTouchLongClick = onOptions,
+        modifier = Modifier.fillMaxWidth()
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged { if (!it.isFocused) longPressed = false }
+            .onPreviewKeyEvent { event ->
+                val key = event.nativeKeyEvent
+                if (key.keyCode != AndroidKeyEvent.KEYCODE_DPAD_CENTER && key.keyCode != AndroidKeyEvent.KEYCODE_ENTER) {
+                    false
+                } else if (key.action == AndroidKeyEvent.ACTION_DOWN && key.repeatCount > 0) {
+                    if (!longPressed) { longPressed = true; onOptions() }
+                    true
+                } else if (key.action == AndroidKeyEvent.ACTION_UP && longPressed) {
+                    longPressed = false
+                    true
+                } else false
+            }
+    ) {
+        Row(Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Box(Modifier.size(68.dp).background(NuvioTheme.colors.Background, RoundedCornerShape(8.dp)),
+                contentAlignment = androidx.compose.ui.Alignment.Center) {
+                val artwork = item.logo ?: item.poster
+                if (artwork.isNullOrBlank()) Icon(Icons.Default.BookmarkBorder, contentDescription = null)
+                else AsyncImage(model = artwork, contentDescription = null, modifier = Modifier.fillMaxSize().padding(4.dp), contentScale = ContentScale.Fit)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (item.type.equals("channel", true)) "Live channel" else item.type.replaceFirstChar { it.uppercase() },
+                    style = MaterialTheme.typography.bodySmall, color = NuvioTheme.colors.TextSecondary)
+            }
         }
     }
 }
