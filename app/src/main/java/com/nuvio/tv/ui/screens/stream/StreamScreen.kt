@@ -550,6 +550,8 @@ fun StreamScreen(
                             }
                         }
                     },
+                    onPreferServer = viewModel::togglePreferredServer,
+                    isPreferredServer = viewModel::isPreferredServer,
                     focusedStreamIndex = focusedStreamIndex,
                     shouldRestoreFocusedStream = restoreFocusedStream,
                     onRestoreFocusedStreamHandled = {
@@ -824,6 +826,8 @@ private fun RightStreamSection(
     partySource: PartySource?,
     onSharedStreamSelected: (Stream) -> Unit,
     onStreamSelected: (Stream) -> Unit,
+    onPreferServer: (Stream) -> Unit = {},
+    isPreferredServer: (Stream) -> Boolean = { false },
     focusedStreamIndex: Int,
     shouldRestoreFocusedStream: Boolean,
     onRestoreFocusedStreamHandled: () -> Unit,
@@ -1029,6 +1033,8 @@ private fun RightStreamSection(
                                 partySource = partySource,
                                 onSharedStreamSelected = onSharedStreamSelected,
                                 onStreamSelected = onStreamSelected,
+                                onPreferServer = onPreferServer,
+                                isPreferredServer = isPreferredServer,
                                 focusedStreamIndex = focusedStreamIndex,
                                 shouldRestoreFocusedStream = shouldRestoreFocusedStream,
                                 onRestoreFocusedStreamHandled = onRestoreFocusedStreamHandled,
@@ -1386,6 +1392,13 @@ private fun StreamsList(
                         onRequestChipFocus(idx)
                     }} else null
                 )
+                if (com.nuvio.tv.data.local.LumoraServerPreferences.canPrefer(stream)) {
+                    var preferred by remember(stream) { mutableStateOf(isPreferredServer(stream)) }
+                    androidx.tv.material3.Button(onClick = {
+                        onPreferServer(stream)
+                        preferred = isPreferredServer(stream)
+                    }) { Text(if (preferred) "Remove preferred server" else "Prefer this server") }
+                }
             }
         }
     }

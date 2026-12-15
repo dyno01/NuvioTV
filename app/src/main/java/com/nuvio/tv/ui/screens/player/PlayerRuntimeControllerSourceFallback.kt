@@ -106,7 +106,7 @@ internal fun PlayerRuntimeController.tryFallbackToNextSourceAfterError(errorMess
         while (sourceFallbackAttempts < streamAutoPlayFallbackMaxSources) {
             val sources = _uiState.value
             val next = nextSourceFallbackCandidate(
-                streams = sources.sourceAllStreams,
+                streams = com.nuvio.tv.data.local.LumoraServerPreferences.ordered(context, profileId, sources.sourceAllStreams),
                 settings = settings,
                 installedAddonNames = installedAddonNames,
                 triedKeys = sourceFallbackTriedKeys,

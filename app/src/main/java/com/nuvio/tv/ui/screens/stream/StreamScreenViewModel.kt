@@ -157,6 +157,14 @@ class StreamScreenViewModel @Inject constructor(
     private val contentLanguage: String? = savedStateHandle.getOptionalString("contentLanguage")
     private val playbackProfileId: Int = savedStateHandle.get<String>("profileId")?.toIntOrNull()
         ?: profileManager.activeProfileId.value
+    fun isPreferredServer(stream: Stream): Boolean =
+        com.nuvio.tv.data.local.LumoraServerPreferences.isPreferred(context, playbackProfileId, stream)
+
+    fun togglePreferredServer(stream: Stream) {
+        com.nuvio.tv.data.local.LumoraServerPreferences.toggle(context, playbackProfileId, stream)
+        android.widget.Toast.makeText(context, if (isPreferredServer(stream)) "Preferred server saved" else "Preferred server removed", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
     private val manualSelection: Boolean = savedStateHandle.get<String>("manualSelection")
         ?.toBooleanStrictOrNull()
         ?: false
@@ -608,7 +616,7 @@ class StreamScreenViewModel @Inject constructor(
                     addonStreamGroups,
                     sourceOrder,
                     preferredServerNames
-                )
+                ).map { group -> group.copy(streams = com.nuvio.tv.data.local.LumoraServerPreferences.ordered(context, playbackProfileId, group.streams)) }
 
                 // Preserve badges already computed by prior badge jobs so they
                 // don't vanish when repository emits fresh (badge-less) streams.
@@ -1643,7 +1651,7 @@ class StreamScreenViewModel @Inject constructor(
             },
             nextCandidate = { failed, triedKeys ->
                 nextSourceFallbackCandidate(
-                    streams = _uiState.value.allStreams,
+                    streams = com.nuvio.tv.data.local.LumoraServerPreferences.ordered(context, playbackProfileId, _uiState.value.allStreams),
                     settings = settings,
                     installedAddonNames = autoPlayInstalledAddonNames,
                     triedKeys = triedKeys,
