@@ -2,6 +2,8 @@
 
 package com.nuvio.tv.ui.screens.stream
 
+import com.nuvio.tv.ui.util.lumoraPointerClick
+
 import com.nuvio.tv.ui.util.towardEnd
 import com.nuvio.tv.ui.util.isRtlLayout
 import android.content.Intent
@@ -1453,6 +1455,7 @@ private fun StreamCard(
     Card(
         onClick = onClick,
         modifier = Modifier
+            .lumoraPointerClick(onClick = onClick)
             .fillMaxWidth()
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged {

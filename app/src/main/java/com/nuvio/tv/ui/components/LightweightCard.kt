@@ -10,6 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.combinedClickable
+import com.nuvio.tv.ui.util.lumoraPointerClick
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -170,6 +171,7 @@ private fun buildLightweightCardModifier(
     val inputModifier = if (television) {
         Modifier.then(LightweightCardFocusElement(bridge = bridge, onClick = onClick))
             .focusable(interactionSource = null)
+            .lumoraPointerClick(onLongClick = onTouchLongClick, onClick = onClick)
     } else {
         // Standard Compose click handling cooperates with touch scrolling and long press.
         Modifier.combinedClickable(onClick = onClick, onLongClick = onTouchLongClick)

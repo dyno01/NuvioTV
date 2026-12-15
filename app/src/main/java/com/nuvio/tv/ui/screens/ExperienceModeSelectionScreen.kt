@@ -1,5 +1,7 @@
 package com.nuvio.tv.ui.screens
 
+import com.nuvio.tv.ui.util.lumoraPointerClick
+
 import com.nuvio.tv.ui.theme.NuvioTheme
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -174,7 +176,7 @@ private fun ExperienceModeCard(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.height(210.dp),
+        modifier = modifier.lumoraPointerClick(onClick = onClick).height(210.dp),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = NuvioTheme.colors.BackgroundCard,
             focusedContainerColor = NuvioTheme.colors.FocusBackground

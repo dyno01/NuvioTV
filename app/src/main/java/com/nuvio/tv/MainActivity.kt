@@ -468,7 +468,9 @@ open class MainActivity : ComponentActivity() {
         if (isFreshLaunch) captureSavedIntent(intent)
 
         setContent {
-            val television = com.nuvio.tv.ui.util.isLumoraTelevision()
+            val physicalTelevision = com.nuvio.tv.ui.util.isLumoraTelevision()
+            val interfaceMode = remember { com.nuvio.tv.ui.util.LumoraInterfaceMode.read(this@MainActivity) }
+            val television = interfaceMode.usesTvLayout(physicalTelevision)
             var hasSelectedProfileThisSession by rememberSaveable { mutableStateOf(false) }
             var startupSession by remember { mutableIntStateOf(0) }
             // Triggered immediately on profile click (before system confirms selection).

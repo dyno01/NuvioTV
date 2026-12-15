@@ -2,6 +2,8 @@
 
 package com.nuvio.tv.ui.screens
 
+import com.nuvio.tv.ui.util.lumoraPointerClick
+
 import com.nuvio.tv.ui.theme.NuvioTheme
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -179,6 +181,7 @@ fun LayoutSelectionScreen(
                 onClick = ::saveLayout,
                 enabled = !saving,
                 modifier = Modifier
+                    .lumoraPointerClick(enabled = !saving, onClick = ::saveLayout)
                     .width(200.dp)
                     .height(NuvioTheme.spacing.xxxl)
                     .focusRequester(continueFocusRequester),
@@ -223,6 +226,7 @@ private fun LayoutOptionCard(
     Card(
         onClick = onSelect,
         modifier = modifier
+            .lumoraPointerClick(onClick = onSelect)
             .onFocusChanged { isFocused = it.isFocused },
         colors = CardDefaults.colors(
             containerColor = NuvioTheme.colors.BackgroundCard,
