@@ -310,6 +310,9 @@ open class MainActivity : ComponentActivity() {
     lateinit var voiceSearchPreferences: com.nuvio.tv.data.local.VoiceSearchPreferences
 
     @Inject
+    lateinit var accountServerConfiguration: com.nuvio.tv.domain.model.ServerConfiguration
+
+    @Inject
     lateinit var voiceCatalogRepository: com.nuvio.tv.domain.repository.CatalogRepository
 
     @Inject
@@ -473,7 +476,7 @@ open class MainActivity : ComponentActivity() {
             var focusedSplashBgUrl by remember { mutableStateOf<String?>(null) }
             var focusedSplashCacheKey by remember { mutableStateOf<String?>(null) }
             var focusedSplashTheme by remember { mutableStateOf<AppTheme?>(null) }
-            var onboardingCompletedThisSession by remember { mutableStateOf(false) }
+            var onboardingCompletedThisSession by rememberSaveable { mutableStateOf(false) }
             var onboardingProfileSyncInProgress by remember { mutableStateOf(false) }
             val hasSeenAuthQrFlow = remember(appOnboardingDataStore) {
                 appOnboardingDataStore.hasSeenAuthQrOnFirstLaunch.map<Boolean, Boolean?> { it }
@@ -848,12 +851,13 @@ open class MainActivity : ComponentActivity() {
 
                     var startupDestination = StartupDestination.Loading
                     val surfaceContentReady = hasSeenAuthQrOnFirstLaunch != null &&
-                        authState !is AuthState.Loading
+                        (authState !is AuthState.Loading || !accountServerConfiguration.hasAccountBackend)
 
                     if (!surfaceContentReady) {
                         // Still loading auth state; nothing to show yet.
                     } else if (
                         hasSeenAuthQrOnFirstLaunch == false &&
+                        accountServerConfiguration.hasAccountBackend &&
                         authState !is AuthState.FullAccount &&
                         !onboardingCompletedThisSession
                     ) {
@@ -861,7 +865,15 @@ open class MainActivity : ComponentActivity() {
                         AuthQrSignInScreen(
                             onBackPress = { finish() },
                             onContinue = {
-                                lifecycleScope.launch {
+                                if (authManager.authState.value !is AuthState.FullAccount) {
+                                    // Local onboarding is independent of the cloud and disk latency.
+                                    onboardingCompletedThisSession = true
+                                    lifecycleScope.launch {
+                                        try { appOnboardingDataStore.setHasSeenAuthQrOnFirstLaunch(true) }
+                                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                        catch (e: Exception) { Log.w("MainActivity", "Guest onboarding persistence failed", e) }
+                                    }
+                                } else lifecycleScope.launch {
                                     val shouldRunRemoteOnboardingSync =
                                         authManager.authState.value is AuthState.FullAccount
 

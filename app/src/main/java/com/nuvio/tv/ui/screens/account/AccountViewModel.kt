@@ -268,6 +268,10 @@ class AccountViewModel @Inject constructor(
     }
 
     fun startQrLogin() {
+        if (!serverConfiguration.hasAccountBackend) {
+            _uiState.update { it.copy(isLoading = false, error = "Account server is not configured. Local playback is available.") }
+            return
+        }
         viewModelScope.launch {
             val traceId = qrLoginTraceCounter.incrementAndGet()
             val startedAtMs = SystemClock.elapsedRealtime()
@@ -338,6 +342,7 @@ class AccountViewModel @Inject constructor(
                     startQrLoginPolling()
                 },
                 onFailure = { e ->
+                    if (activeQrLoginTraceId != traceId) return@launch
                     Log.e(TAG, "QR_LOGIN[$traceId] start_device_login_session failed totalElapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${e.diagnosticSummary()}", e)
                     _uiState.update {
                         it.copy(

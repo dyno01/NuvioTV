@@ -19,6 +19,9 @@ data class ServerConfiguration(
     val deviceLoginWebBaseUrl: String? = null,
     val avatarPublicBaseUrl: String? = null
 ) {
+    val hasAccountBackend: Boolean
+        get() = backendUrl.toHttpUrlOrNull() != null && publishableKey.isNotBlank()
+
     val isSecure: Boolean
         get() = backendUrl.startsWith("https://", ignoreCase = true)
 

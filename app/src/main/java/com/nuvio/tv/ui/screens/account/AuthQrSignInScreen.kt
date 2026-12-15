@@ -18,6 +18,9 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -114,9 +117,7 @@ fun AuthQrSignInScreen(
 
     fun continueFromAuthScreen() {
         exitRequested = true
-        if (onContinue != null && !isSignedIn) {
-            viewModel.signOut()
-        }
+        // Guest access must never trigger the destructive account sign-out routine.
         viewModel.clearQrLoginSession()
         if (onContinue != null) {
             onContinue()
@@ -177,11 +178,10 @@ fun AuthQrSignInScreen(
             .background(Color.Black)
             .authGradientBackground()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize(),
-        ) {
-            AuthQrBrandPanel(
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val compact = maxWidth < 720.dp
+            Row(Modifier.fillMaxSize()) {
+            if (!compact) AuthQrBrandPanel(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
@@ -193,7 +193,7 @@ fun AuthQrSignInScreen(
 
             AuthQrLoginPane(
                 modifier = Modifier
-                    .width(460.dp)
+                    .then(if (compact) Modifier.fillMaxWidth() else Modifier.width(460.dp))
                     .fillMaxHeight()
                     .background(AuthPaneBackground)
                     .drawBehind {
@@ -205,6 +205,7 @@ fun AuthQrSignInScreen(
                         )
                     },
                 uiState = uiState,
+                compact = compact,
                 isSignedIn = isSignedIn,
                 isOnboardingMode = isOnboardingMode,
                 useEmailLogin = useEmailLogin,
@@ -225,6 +226,7 @@ fun AuthQrSignInScreen(
                 },
                 initialFocusRequester = loginFocusRequester
             )
+            }
         }
 
         if (BuildConfig.FEATURE_CUSTOM_SERVER_CONNECTIONS_ENABLED) {
@@ -318,6 +320,7 @@ private fun AuthQrBrandPanel(
 private fun AuthQrLoginPane(
     modifier: Modifier,
     uiState: AccountUiState,
+    compact: Boolean,
     isSignedIn: Boolean,
     isOnboardingMode: Boolean,
     useEmailLogin: Boolean,
@@ -329,7 +332,8 @@ private fun AuthQrLoginPane(
     val focusEmail = useEmailLogin && !isSignedIn
     val focusMainAction = !focusEmail && !uiState.isLoading
     Column(
-        modifier = modifier.padding(horizontal = 48.dp),
+        modifier = modifier.padding(horizontal = if (compact) 24.dp else 48.dp)
+            .then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -372,7 +376,20 @@ private fun AuthQrLoginPane(
         }
 
         Spacer(modifier = Modifier.height(28.dp))
-        Row(
+        if (compact) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                androidx.compose.material3.Button(onClick = onBackOrContinue, modifier = Modifier.fillMaxWidth().focusRequester(initialFocusRequester)) {
+                    Text(if (isOnboardingMode) {
+                        if (isSignedIn) stringResource(R.string.auth_qr_continue) else stringResource(R.string.auth_qr_continue_without_account)
+                    } else stringResource(R.string.auth_qr_back))
+                }
+                if (isSignedIn || !useEmailLogin) {
+                    androidx.compose.material3.OutlinedButton(onClick = onRefreshOrSignOut, enabled = !uiState.isLoading, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (isSignedIn) stringResource(R.string.account_sign_out) else stringResource(R.string.auth_qr_refresh))
+                    }
+                }
+            }
+        } else Row(
             horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
             verticalAlignment = Alignment.CenterVertically
         ) {

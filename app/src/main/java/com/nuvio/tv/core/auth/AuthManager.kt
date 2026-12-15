@@ -97,7 +97,8 @@ class AuthManager @Inject constructor(
     private var cachedEffectiveUserSourceUserId: String? = null
 
     init {
-        observeSessionStatus()
+        if (serverConfiguration.hasAccountBackend) observeSessionStatus()
+        else _authState.value = AuthState.SignedOut
         scope.launch { File(context.filesDir, "auth_diagnostics_queue.jsonl").delete() }
     }
 
