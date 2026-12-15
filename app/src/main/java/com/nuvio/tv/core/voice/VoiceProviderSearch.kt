@@ -1,7 +1,7 @@
 package com.nuvio.tv.core.voice
 
 import com.nuvio.tv.core.network.NetworkResult
-import com.nuvio.tv.core.sync.androidtv.SavedLauncherRows
+import com.lumora.core.ProviderRouting
 import com.nuvio.tv.domain.model.Addon
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.MetaPreview
@@ -20,32 +20,21 @@ object VoiceProviderSearch {
         .digest((addon.id + "\u0000" + addon.baseUrl.trimEnd('/')).toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
 
+    private fun provider(addon: Addon) = ProviderRouting.Provider(
+        key(addon), listOf(addon.displayName, addon.name), addon.enabled
+    )
+
     fun ordered(addons: List<Addon>, preferred: List<String>): List<Addon> {
-        val ranks = preferred.withIndex().associate { it.value to it.index }
-        return addons.filter { it.enabled }.distinctBy(::key).sortedBy { ranks[key(it)] ?: Int.MAX_VALUE }
+        val byKey = addons.filter { it.enabled }.distinctBy(::key).associateBy(::key)
+        return ProviderRouting.ordered(addons.map(::provider), preferred).mapNotNull { byKey[it.key] }
     }
 
     data class Match(val item: MetaPreview, val addon: Addon)
     data class Query(val title: String, val providerKey: String? = null, val ambiguousProvider: Boolean = false)
 
     fun parse(raw: String, addons: List<Addon>): Query {
-        val text = raw.trim().take(300).replace(Regex("^play\\s+", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\s+on\\s+(nuvio|lumora)$", RegexOption.IGNORE_CASE), "").trim()
-        // Match normalized display names (e.g. JioTV vs Jio TV). Include disabled
-        // providers so an explicit request for one can never silently switch providers.
-        val separators = Regex("\\s+(from|on)\\s+", RegexOption.IGNORE_CASE)
-        for (separator in separators.findAll(text).toList().asReversed()) {
-            val title = text.substring(0, separator.range.first).trim()
-            val provider = SavedLauncherRows.normalizeVoice(text.substring(separator.range.last + 1))
-            if (provider.isBlank()) continue
-            val matches = addons.filter {
-                SavedLauncherRows.normalizeVoice(it.displayName) == provider ||
-                    SavedLauncherRows.normalizeVoice(it.name) == provider
-            }.distinctBy(::key)
-            if (matches.size > 1) return Query(title, ambiguousProvider = true)
-            matches.singleOrNull()?.let { return Query(title, key(it)) }
-        }
-        return Query(text)
+        val parsed = ProviderRouting.parse(raw, addons.map(::provider))
+        return Query(parsed.title, parsed.providerKey, parsed.ambiguousProvider)
     }
 
     /** Bounded provider-priority search, exact names only. Do not guess at ambiguous results. */
@@ -55,7 +44,7 @@ object VoiceProviderSearch {
         preferred: List<String>,
         catalogRepository: CatalogRepository
     ): Match? = withTimeoutOrNull(12_000L) {
-        val target = SavedLauncherRows.normalizeVoice(query.title)
+        val target = ProviderRouting.normalize(query.title)
         if (target.isBlank() || query.ambiguousProvider) return@withTimeoutOrNull null
         val providers = ordered(addons, preferred).filter { query.providerKey == null || key(it) == query.providerKey }
         var remainingRequests = 12
@@ -95,7 +84,7 @@ object VoiceProviderSearch {
             for (result in results) {
                 if (result is NetworkResult.Success) {
                     result.data.items.asSequence()
-                        .filter { it.id.isNotBlank() && SavedLauncherRows.normalizeVoice(it.name) == target }
+                        .filter { it.id.isNotBlank() && ProviderRouting.normalize(it.name) == target }
                         .forEach { matches[it.apiType + "\u0000" + it.id] = it }
                 }
             }
