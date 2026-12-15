@@ -3,10 +3,8 @@
 package com.nuvio.tv.ui.screens
 
 import com.nuvio.tv.ui.theme.NuvioTheme
-import android.content.res.Configuration
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
@@ -68,7 +66,7 @@ fun LayoutSelectionScreen(
     val uiState by viewModel.uiState.collectAsState()
     var selectedLayout by remember { mutableStateOf(HomeLayout.MODERN) }
     val continueFocusRequester = remember { FocusRequester() }
-    val television = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+    val television = com.nuvio.tv.ui.util.isLumoraTelevision()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }

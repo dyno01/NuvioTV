@@ -179,7 +179,7 @@ fun AuthQrSignInScreen(
             .authGradientBackground()
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val compact = maxWidth < 720.dp
+            val compact = !com.nuvio.tv.ui.util.isLumoraTelevision() || maxWidth < 720.dp
             Row(Modifier.fillMaxSize()) {
             if (!compact) AuthQrBrandPanel(
                 modifier = Modifier

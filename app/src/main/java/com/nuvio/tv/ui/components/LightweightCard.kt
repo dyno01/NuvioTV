@@ -9,6 +9,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -85,6 +86,7 @@ fun LightweightCard(
     focusedGlow: Glow = Glow.None,
     focusedScale: Float = 1f,
     suppressFocusChrome: State<Boolean>? = null,
+    onTouchLongClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val cardModifier = buildLightweightCardModifier(
@@ -95,7 +97,8 @@ fun LightweightCard(
         focusedBorder = focusedBorder,
         focusedGlow = focusedGlow,
         focusedScale = focusedScale,
-        suppressFocusChrome = suppressFocusChrome
+        suppressFocusChrome = suppressFocusChrome,
+        onTouchLongClick = onTouchLongClick
     )
     CompositionLocalProvider(LocalContentColor provides contentColorFor(containerColor)) {
         Column(modifier = cardModifier, content = content)
@@ -141,7 +144,8 @@ private fun buildLightweightCardModifier(
     focusedGlow: Glow,
     focusedScale: Float,
     suppressFocusChrome: State<Boolean>?,
-    contentModifier: Modifier = Modifier
+    contentModifier: Modifier = Modifier,
+    onTouchLongClick: (() -> Unit)? = null
 ): Modifier {
     val hasEligibleGlow = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
         focusedGlow != Glow.None &&
@@ -162,14 +166,16 @@ private fun buildLightweightCardModifier(
 
     val bridge = remember { LightweightCardFocusBridge() }
 
+    val television = com.nuvio.tv.ui.util.isLumoraTelevision()
+    val inputModifier = if (television) {
+        Modifier.then(LightweightCardFocusElement(bridge = bridge, onClick = onClick))
+            .focusable(interactionSource = null)
+    } else {
+        // Standard Compose click handling cooperates with touch scrolling and long press.
+        Modifier.combinedClickable(onClick = onClick, onLongClick = onTouchLongClick)
+    }
     return modifier
-        .then(
-            LightweightCardFocusElement(
-                bridge = bridge,
-                onClick = onClick
-            )
-        )
-        .focusable(interactionSource = null)
+        .then(inputModifier)
         .then(
             LightweightCardVisualElement(
                 bridge = bridge,

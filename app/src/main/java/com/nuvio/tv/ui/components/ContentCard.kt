@@ -130,7 +130,7 @@ fun ContentCard(
     }
     // Landscape cards are already 16:9 — expanded width equals base width (no size change).
     val expandedCardWidth = if (globalLandscape) baseCardWidth else baseCardHeight * BACKDROP_ASPECT_RATIO
-    val effectiveExpandEnabled = focusedPosterBackdropExpandEnabled
+    val effectiveExpandEnabled = focusedPosterBackdropExpandEnabled && com.nuvio.tv.ui.util.isLumoraTelevision()
 
     var isFocused by remember { mutableStateOf(false) }
     var longPressTriggered by remember { mutableStateOf(false) }
@@ -397,7 +397,8 @@ fun ContentCard(
                 border = NuvioTheme.focusRing.border(posterCardStyle.focusedBorderWidth),
                 shape = cardShape
             ),
-            focusedScale = posterCardStyle.focusedScale
+            focusedScale = posterCardStyle.focusedScale,
+            onTouchLongClick = onLongPress
         ) {
             Box(
                 modifier = Modifier

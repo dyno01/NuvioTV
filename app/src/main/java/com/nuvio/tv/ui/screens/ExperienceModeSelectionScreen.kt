@@ -1,10 +1,8 @@
 package com.nuvio.tv.ui.screens
 
 import com.nuvio.tv.ui.theme.NuvioTheme
-import android.content.res.Configuration
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,7 +77,7 @@ fun ExperienceModeSelectionScreen(
     val essentialFocusRequester = remember { FocusRequester() }
 
     val context = LocalContext.current
-    val television = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+    val television = com.nuvio.tv.ui.util.isLumoraTelevision()
     var saving by remember { mutableStateOf(false) }
     LaunchedEffect(television) {
         if (television) essentialFocusRequester.requestFocus()

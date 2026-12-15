@@ -32,6 +32,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -466,6 +468,7 @@ open class MainActivity : ComponentActivity() {
         if (isFreshLaunch) captureSavedIntent(intent)
 
         setContent {
+            val television = com.nuvio.tv.ui.util.isLumoraTelevision()
             var hasSelectedProfileThisSession by rememberSaveable { mutableStateOf(false) }
             var startupSession by remember { mutableIntStateOf(0) }
             // Triggered immediately on profile click (before system confirms selection).
@@ -1469,7 +1472,19 @@ open class MainActivity : ComponentActivity() {
                         }
                         Box(modifier = Modifier.fillMaxSize()) {
                             CompositionLocalProvider(LocalNavViewModelStoreOwner provides navViewModelStoreOwner) {
-                                if (modernSidebarEnabled) {
+                                if (!television) {
+                                    LumoraTouchScaffold(
+                                        navController = navController,
+                                        startDestination = startDestination,
+                                        currentRoute = currentRoute,
+                                        rootRoutes = rootRoutes,
+                                        drawerItems = drawerItems,
+                                        selectedDrawerRoute = selectedDrawerRoute,
+                                        showProfileSelector = profiles.size > 1,
+                                        onSwitchProfile = handleSwitchProfile,
+                                        onNavigate = { optimisticRoute = it }
+                                    )
+                                } else if (modernSidebarEnabled) {
                                     ModernSidebarScaffold(
                                         longPressBackHeld = longPressBackHeld,
                                         navController = navController,
@@ -1744,6 +1759,72 @@ private fun SidebarFocusRecoveryEffect(
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
+// Touch navigation shares the same graph, profile, provider logic and stored tab order.
+@Composable
+private fun LumoraTouchScaffold(
+    navController: NavHostController,
+    startDestination: String,
+    currentRoute: String?,
+    rootRoutes: Set<String>,
+    drawerItems: List<DrawerItem>,
+    selectedDrawerRoute: String?,
+    showProfileSelector: Boolean,
+    onSwitchProfile: () -> Unit,
+    onNavigate: (String) -> Unit
+) {
+    val contentFocusRequester = remember { FocusRequester() }
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            CompositionLocalProvider(
+                LocalSidebarExpanded provides false,
+                LocalRootContentInset provides 0.dp,
+                LocalContentFocusRequester provides contentFocusRequester
+            ) {
+                NuvioNavHost(
+                    navController = navController,
+                    startDestination = startDestination,
+                    hideBuiltInHeaders = false,
+                    discoverIsRoot = Screen.Discover.route in rootRoutes
+                )
+            }
+        }
+        if (currentRoute in rootRoutes) {
+            Row(
+                Modifier.fillMaxWidth().background(NuvioTheme.colors.BackgroundCard)
+                    .horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                drawerItems.forEach { item ->
+                    val selected = selectedDrawerRoute == item.route
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            onNavigate(item.route)
+                            navigateToDrawerRoute(navController, currentRoute, item.route)
+                        }
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            DrawerItemIcon(
+                                iconRes = item.iconRes,
+                                icon = item.icon,
+                                modifier = Modifier.size(22.dp),
+                                tint = if (selected) NuvioTheme.colors.Primary else NuvioTheme.colors.TextSecondary
+                            )
+                            Text(item.label, color = if (selected) NuvioTheme.colors.Primary else NuvioTheme.colors.TextSecondary,
+                                maxLines = 1, style = androidx.tv.material3.MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+                if (showProfileSelector) {
+                    androidx.compose.material3.TextButton(onClick = onSwitchProfile) {
+                        Text("Profiles", color = NuvioTheme.colors.TextPrimary)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun LegacySidebarScaffold(
     longPressBackHeld: MutableState<Boolean>,
