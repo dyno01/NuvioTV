@@ -143,7 +143,7 @@ class SearchViewModelConcurrencyTest {
             watchedSeriesStateHolder = watchedSeries,
             posterOptions = mockk<PosterOptionsController>(relaxed = true),
             serverCatalog = mockk { every { searchAddons } returns flowOf(emptyList()) },
-            lumoraProviderPreferences = mockk { io.mockk.coEvery { prioritize(any(), any()) } answers { firstArg() } },
+            lumoraProviderPreferences = mockk { io.mockk.coEvery { prioritize(any()) } answers { firstArg() } },
             context = mockk<Context>(relaxed = true)
         )
     }

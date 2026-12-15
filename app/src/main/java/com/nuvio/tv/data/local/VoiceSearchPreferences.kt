@@ -38,7 +38,9 @@ class VoiceSearchPreferences @Inject constructor(
 
     val settings = profiles.activeProfileId.flatMapLatest(::settingsFor)
 
-    suspend fun prioritize(addons: List<Addon>, profile: Int = profiles.activeProfileId.value): List<Addon> {
+    suspend fun prioritize(addons: List<Addon>): List<Addon> = prioritize(addons, profiles.activeProfileId.value)
+
+    suspend fun prioritize(addons: List<Addon>, profile: Int): List<Addon> {
         val prefs = settingsFor(profile).first()
         val orderedKeys = (prefs.providerOrder.filter { it in prefs.pinnedProviders } + prefs.pinnedProviders + prefs.providerOrder).distinct()
         return VoiceProviderSearch.ordered(addons, orderedKeys)

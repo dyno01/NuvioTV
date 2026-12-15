@@ -1,0 +1,64 @@
+name: Lumora unsigned code verification
+on:
+  push:
+    branches: ['lumora/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lumora-unsigned-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      LUMORA_UNSIGNED_CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Check Android SDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+      - name: Set local signing version code
+        run: echo "LUMORA_TV_VERSION_CODE=$((200000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+      - name: Compile and assemble unsigned APKs
+        run: bash gradlew :app:assembleFullDebug --stacktrace --console=plain --max-workers=2
+      - name: Prepare unsigned universal APK
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, shutil
+          source = pathlib.Path("app/build/outputs/apk/full/debug")
+          metadata = json.loads((source / "output-metadata.json").read_text())
+          universal = [e for e in metadata["elements"] if not e["filters"]]
+          assert len(universal) == 1
+          dest = pathlib.Path("unsigned-local-signing")
+          dest.mkdir(exist_ok=True)
+          shutil.copy2(source / universal[0]["outputFile"], dest / "lumora-universal-UNSIGNED.apk")
+          PY
+          if "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify unsigned-local-signing/lumora-universal-UNSIGNED.apk; then
+            echo "::error::Unexpected signed APK"
+            exit 1
+          fi
+      - name: Unsigned universal APK (NOT INSTALLABLE)
+        uses: actions/upload-artifact@v7
+        with:
+          path: unsigned-local-signing/lumora-universal-UNSIGNED.apk
+          archive: false
+          if-no-files-found: error
+      - name: Unit tests
+        run: bash gradlew :app:testFullDebugUnitTest --stacktrace --console=plain --max-workers=2
+      - name: Unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-verification-test-reports
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
