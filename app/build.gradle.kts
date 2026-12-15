@@ -139,7 +139,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1085
+        versionCode = env("LUMORA_TV_VERSION_CODE")?.toIntOrNull()?.also { require(it >= 1085) } ?: 1085
         versionName = "1.2.0-beta.6"
 
         buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")

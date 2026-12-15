@@ -27,24 +27,40 @@ jobs:
         run: |
           test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
-      - name: Generate disposable CI signing key
+      - name: Restore permanent Lumora signing key
         shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.LUMORA_TV_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.LUMORA_TV_KEYSTORE_PASSWORD }}
+          EXPECTED_CERT_SHA256: ${{ secrets.LUMORA_TV_CERT_SHA256 }}
         run: |
-          key="$RUNNER_TEMP/lumora-ci.jks"
-          password="$(openssl rand -hex 24)"
-          echo "::add-mask::$password"
-          keytool -genkeypair -keystore "$key" -storetype JKS -storepass "$password" -keypass "$password" -alias lumora-ci -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Lumora CI Test"
+          set -euo pipefail
+          umask 077
+          if [[ -z "$KEYSTORE_B64" || -z "$KEYSTORE_PASSWORD" || -z "$EXPECTED_CERT_SHA256" ]]; then
+            echo "::error::Permanent signing secrets missing. Run .github/scripts/provision-lumora-signing.sh on a trusted computer."
+            exit 1
+          fi
+          key="$RUNNER_TEMP/lumora-permanent.p12"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$key"
+          actual="$(keytool -exportcert -keystore "$key" -storetype PKCS12 -alias lumora-tv -storepass:env KEYSTORE_PASSWORD | openssl dgst -sha256 -r | awk '{print $1}')"
+          if [[ "$actual" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo "::error::Signing certificate differs from the pinned Lumora certificate."
+            exit 1
+          fi
           {
             echo "NUVIO_RELEASE_STORE_FILE=$key"
-            echo "NUVIO_RELEASE_KEY_ALIAS=lumora-ci"
-            echo "NUVIO_RELEASE_KEY_PASSWORD=$password"
-            echo "NUVIO_RELEASE_STORE_PASSWORD=$password"
+            echo "NUVIO_RELEASE_KEY_ALIAS=lumora-tv"
+            echo "NUVIO_RELEASE_KEY_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "NUVIO_RELEASE_STORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "LUMORA_TV_VERSION_CODE=$((200000 + GITHUB_RUN_NUMBER))"
           } >> "$GITHUB_ENV"
-      - name: Assemble test APK
+      - name: Assemble permanently signed APKs
         id: assemble
         run: bash gradlew :app:assembleFullDebug --stacktrace --console=plain --max-workers=2
       - name: Identify and measure signed APKs by ABI
         shell: bash
+        env:
+          EXPECTED_CERT_SHA256: ${{ secrets.LUMORA_TV_CERT_SHA256 }}
         run: |
           python3 - <<'PY'
           import json, pathlib, shutil
@@ -66,7 +82,12 @@ jobs:
               raise RuntimeError("Missing APK variants: " + str(expected - found))
           PY
           for apk in apk-downloads/*.apk; do
-            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
+            actual="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+            if [[ "$actual" != "$EXPECTED_CERT_SHA256" ]]; then
+              echo "::error::APK signature mismatch: $apk"
+              exit 1
+            fi
+            "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.nuviodebug.com' versionCode='$LUMORA_TV_VERSION_CODE'"
           done
       - name: Direct APK (arm64-v8a)
         uses: actions/upload-artifact@v7
@@ -114,6 +135,10 @@ jobs:
           }
           GRADLE
           bash gradlew -I "$RUNNER_TEMP/test-logging.gradle" :app:testFullDebugUnitTest --stacktrace --console=plain --max-workers=2
+      - name: Remove signing material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/lumora-permanent.p12"
       - name: Unit test reports
         if: always()
         uses: actions/upload-artifact@v4
