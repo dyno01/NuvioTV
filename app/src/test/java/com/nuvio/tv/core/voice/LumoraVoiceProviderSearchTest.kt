@@ -42,6 +42,19 @@ class LumoraVoiceProviderSearchTest {
         assertEquals(VoiceProviderSearch.key(crown), VoiceProviderSearch.key(crown.copy(baseUrl = crown.baseUrl + "/")))
         assertNotEquals(VoiceProviderSearch.key(crown), VoiceProviderSearch.key(addon("jio", "Jio TV")))
     }
+    @Test fun decoratedTitleMatchesPlainTitle() {
+        assertEquals("zeetalkies", VoiceProviderSearch.titleKey("N| ZEE TALKIES"))
+        assertEquals("zeetalkies", VoiceProviderSearch.titleKey("Play Zee Talkies"))
+    }
+    @Test fun tvCatalogPriorityWithinOneBridge() {
+        val tv = com.nuvio.tv.domain.model.ContentType.TV
+        val search = listOf(com.nuvio.tv.domain.model.CatalogExtra("search"))
+        val clown = com.nuvio.tv.domain.model.CatalogDescriptor(type = tv, id = "clown", name = "Clown IPTV (tv)", extra = search)
+        val jio = clown.copy(id = "jio", name = "Jio TV + (tv)")
+        val bridge = addon("bridge", "Bridge").copy(catalogs = listOf(clown, jio))
+        val order = VoiceProviderSearch.orderedCatalogs(listOf(bridge), listOf(VoiceProviderSearch.catalogKey(bridge, jio)))
+        assertEquals(listOf(jio, clown), order.map { it.second })
+    }
     @Test fun normalizationRetainsIndicTextAndRemovesCommandSyntax() {
         assertEquals("झीटॉकीज", SavedLauncherRows.normalizeVoice("Play झी टॉकीज on Lumora"))
         assertEquals("zeetalkies", SavedLauncherRows.normalizeVoice("Play Zee Talkies on Lumora"))
