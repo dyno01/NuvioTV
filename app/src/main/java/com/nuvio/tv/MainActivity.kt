@@ -387,12 +387,14 @@ open class MainActivity : ComponentActivity() {
             data.pathSegments[0] == "saved") {
             val profile = data.pathSegments[1].toIntOrNull() ?: return
             val key = data.pathSegments[2].takeIf { it.matches(Regex("[a-f0-9]{64}")) } ?: return
+            com.nuvio.tv.core.diagnostics.LumoraDiagnostics.record(this, "launcher_saved_result")
             pendingSavedIntent.value = Intent(incoming).putExtra(
                 com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.EXTRA_PROFILE, profile
             ).putExtra(com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.EXTRA_KEY, key).putExtra("lumora_search_result", true)
             return
         }
         if (incoming.action == Intent.ACTION_SEARCH) {
+            com.nuvio.tv.core.diagnostics.LumoraDiagnostics.record(this, "launcher_search_request")
             pendingSavedIntent.value = Intent(incoming).setAction("android.media.action.MEDIA_PLAY_FROM_SEARCH")
             return
         }
