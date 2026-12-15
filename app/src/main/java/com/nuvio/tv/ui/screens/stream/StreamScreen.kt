@@ -1158,6 +1158,8 @@ private fun StreamsList(
     partySource: PartySource?,
     onSharedStreamSelected: (Stream) -> Unit,
     onStreamSelected: (Stream) -> Unit,
+    onPreferServer: (Stream) -> Unit = {},
+    isPreferredServer: (Stream) -> Boolean = { false },
     focusedStreamIndex: Int = 0,
     shouldRestoreFocusedStream: Boolean = false,
     onRestoreFocusedStreamHandled: () -> Unit = {},
