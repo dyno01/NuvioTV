@@ -186,9 +186,8 @@ fun SearchScreen(
     var backToFieldLatched by remember { mutableStateOf(false) }
     val onVoiceQueryResultState = rememberUpdatedState<(String) -> Unit> { recognized ->
         if (recognized.isNotBlank()) {
-            // Explicit playback commands use the same resolver as Android TV intents.
-            // Plain dictated searches keep the existing Nuvio behavior.
-            val sentPlayback = recognized.startsWith("play ", ignoreCase = true) && runCatching {
+            // Voice queries use the playback resolver; unmatched titles return to search.
+            val sentPlayback = runCatching {
                 context.startActivity(Intent(context, com.nuvio.tv.MainActivity::class.java).apply {
                     action = com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.VOICE_ACTION
                     putExtra(android.app.SearchManager.QUERY, recognized)

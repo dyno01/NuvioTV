@@ -1136,9 +1136,9 @@ open class MainActivity : ComponentActivity() {
                     }
 
                     val savedLaunch by pendingSavedIntent.collectAsState()
-                    LaunchedEffect(navController, layoutChosen, savedLaunch, activeProfileId) {
+                    LaunchedEffect(navController, layoutChosen, savedLaunch, activeProfileId, installedAddons != null) {
                         val request = savedLaunch ?: return@LaunchedEffect
-                        if (!layoutChosen) return@LaunchedEffect
+                        if (!layoutChosen || installedAddons == null) return@LaunchedEffect
                         val publisher = com.nuvio.tv.core.sync.androidtv.SavedLauncherRows
                         val resolver = com.nuvio.tv.core.voice.VoiceProviderSearch
                         val profile = activeProfileId
@@ -1200,13 +1200,41 @@ open class MainActivity : ComponentActivity() {
                             if (!isCurrent()) { clear(); return@LaunchedEffect }
                             val addons = installedAddons.orEmpty()
                             val query = resolver.parse(raw, addons)
-                            if (prefs?.enabled != true) {
+                            val libraryOnly = request.getBooleanExtra("lumora_library_voice", false)
+                            if (prefs?.enabled != true && !libraryOnly) {
                                 clear()
                                 openSearch(query.title, "Voice autoplay is off. Choose a result or enable it in Layout > Sidebar.")
                                 return@LaunchedEffect
                             }
+                            if (query.providerKey == null && !query.ambiguousProvider) {
+                                val saved = kotlinx.coroutines.withTimeoutOrNull(1500L) {
+                                    libraryRepository.libraryItems.map { resolver.savedMatches(query.title, it) }
+                                        .first { it.isNotEmpty() }
+                                }.orEmpty()
+                                if (!isCurrent()) { clear(); return@LaunchedEffect }
+                                if (saved.size == 1) {
+                                    val item = saved.single()
+                                    clear()
+                                    navController.navigate(Screen.Detail.createRoute(
+                                        itemId = item.id, itemType = item.type, addonBaseUrl = item.addonBaseUrl,
+                                        returnToHomeOnBack = true, playOnLoad = true
+                                    ))
+                                    return@LaunchedEffect
+                                }
+                                if (saved.size > 1) {
+                                    clear()
+                                    openSearch(query.title, "Multiple saved matches. Choose a result.")
+                                    return@LaunchedEffect
+                                }
+                            }
+                            if (libraryOnly) {
+                                clear()
+                                Toast.makeText(context, "No unique saved title found.", Toast.LENGTH_LONG).show()
+                                return@LaunchedEffect
+                            }
+                            if (prefs == null) { clear(); openSearch(query.title, "Provider settings unavailable."); return@LaunchedEffect }
                             Toast.makeText(context, "Looking for your requested title…", Toast.LENGTH_SHORT).show()
-                            val match = resolver.find(query, addons, (prefs.providerOrder.filter { it in prefs.pinnedProviders } + prefs.pinnedProviders + prefs.providerOrder).distinct(), voiceCatalogRepository)
+                            val match = resolver.find(query, addons, (prefs.catalogOrder + prefs.providerOrder.filter { it in prefs.pinnedProviders } + prefs.pinnedProviders + prefs.providerOrder).distinct(), voiceCatalogRepository)
                             if (!isCurrent()) { clear(); return@LaunchedEffect }
                             clear()
                             if (match == null) {

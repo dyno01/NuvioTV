@@ -34,6 +34,12 @@ import androidx.compose.foundation.focusable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Mic
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
 import androidx.compose.material.icons.filled.GridView
 import coil3.compose.AsyncImage
 import androidx.compose.ui.layout.ContentScale
@@ -150,6 +156,17 @@ fun LibraryScreen(
     val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
     val watchedSeriesIds by viewModel.watchedSeriesIds.collectAsState()
     val activityContext = LocalContext.current
+    val libraryVoice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val title = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+            if (title.isNotBlank()) activityContext.startActivity(Intent(activityContext, com.nuvio.tv.MainActivity::class.java).apply {
+                action = com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.VOICE_ACTION
+                putExtra(android.app.SearchManager.QUERY, title)
+                putExtra("lumora_library_voice", true)
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            })
+        }
+    }
     val scope = rememberCoroutineScope()
     var showDeleteConfirm by remember(uiState.showManageDialog) { mutableStateOf(false) }
     var expandedPicker by remember { mutableStateOf<String?>(null) }
@@ -405,6 +422,12 @@ fun LibraryScreen(
                     }
                 } else if (viewMode == LibraryViewMode.Saved) {
                     {
+                        Button(onClick = {
+                            runCatching { libraryVoice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a saved channel or title")
+                            }) }.onFailure { Toast.makeText(activityContext, "Voice input unavailable", Toast.LENGTH_SHORT).show() }
+                        }) { Icon(Icons.Default.Mic, contentDescription = "Play saved title by voice") }
                         Button(onClick = {
                             listLayout = !listLayout
                             layoutPrefs.edit().putBoolean("list", listLayout).apply()
