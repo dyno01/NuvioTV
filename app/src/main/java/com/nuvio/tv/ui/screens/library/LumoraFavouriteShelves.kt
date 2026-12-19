@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,8 +32,8 @@ import kotlinx.coroutines.delay
 import com.nuvio.tv.data.local.LumoraLiveHealth
 import com.nuvio.tv.ui.theme.NuvioTheme
 
-private fun LibraryEntry.shelfKey() = LiveSourcePolicy.hash("$type|$id|${addonBaseUrl.orEmpty()}")
-private fun readRow(raw: String?): List<String> = runCatching {
+internal fun LibraryEntry.shelfKey() = LiveSourcePolicy.hash("$type|$id|${addonBaseUrl.orEmpty()}")
+internal fun readFavouriteShelfKeys(raw: String?): List<String> = runCatching {
     val array = JSONArray(raw ?: "[]")
     List(array.length()) { array.getString(it) }
 }.getOrDefault(emptyList())
@@ -41,44 +42,58 @@ private fun readRow(raw: String?): List<String> = runCatching {
 @Composable
 internal fun LumoraFavouriteShelves(
     channels: List<LibraryEntry>,
+    candidateItems: List<LibraryEntry>,
+    manuallyAdded: Set<String>,
+    onToggleMembership: (LibraryEntry) -> Unit,
     profileId: Int,
     onPlay: (LibraryEntry) -> Unit,
     onOptions: (LibraryEntry) -> Unit
 ) {
     val context = LocalContext.current
     val prefs = remember(context, profileId) { context.getSharedPreferences("lumora_shelves_$profileId", Context.MODE_PRIVATE) }
-    var stored by remember(prefs) { mutableStateOf(FavouriteShelfOrder(readRow(prefs.getString("first", null)), readRow(prefs.getString("second", null)))) }
+    var stored by remember(prefs) { mutableStateOf(FavouriteShelfOrder(readFavouriteShelfKeys(prefs.getString("first", null)), readFavouriteShelfKeys(prefs.getString("second", null)))) }
     val byKey = remember(channels) { channels.associateBy { it.shelfKey() } }
     val order = remember(stored, byKey) { stored.reconcile(byKey.keys.toList()) }
     var firstName by remember(prefs) { mutableStateOf(prefs.getString("first_name", "Favourites") ?: "Favourites") }
     var secondName by remember(prefs) { mutableStateOf(prefs.getString("second_name", "More favourites") ?: "More favourites") }
     var gridMode by remember(prefs) { mutableStateOf(prefs.getBoolean("grid_mode", false)) }
-    var editing by remember(profileId) { mutableStateOf(false) }
-    var picked by remember(profileId) { mutableStateOf<String?>(null) }
+    var editing by rememberSaveable(profileId) { mutableStateOf(false) }
+    var adding by rememberSaveable(profileId) { mutableStateOf(false) }
+    var picked by rememberSaveable(profileId) { mutableStateOf<String?>(null) }
     var focused by remember(profileId) { mutableStateOf<String?>(null) }
     fun persist(newOrder: FavouriteShelfOrder) {
-        stored = newOrder
-        prefs.edit().putString("first", JSONArray(newOrder.first).toString())
-            .putString("second", JSONArray(newOrder.second).toString()).apply()
+        // Retain temporarily unavailable entries, e.g. while a tracking library reloads.
+        val preserved = newOrder.preserveUnavailable(stored, byKey.keys)
+        stored = preserved
+        prefs.edit().putString("first", JSONArray(preserved.first).toString())
+            .putString("second", JSONArray(preserved.second).toString()).apply()
     }
-    LaunchedEffect(order, prefs) { if (order != stored) persist(order) }
+    LaunchedEffect(order, prefs) { if (channels.isNotEmpty() && order != stored) persist(order) }
     val featured = focused?.let { byKey[it] } ?: order.first.firstOrNull()?.let { byKey[it] } ?: channels.firstOrNull()
     val accent = Color(0xFFB9A3FF)
     val health = remember(context, profileId) { LumoraLiveHealth(context, profileId) }
     var healthSummary by remember(health) { mutableStateOf(health.summary()) }
-    LaunchedEffect(health) {
-        while (true) { healthSummary = health.summary(); delay(15_000) }
+    LaunchedEffect(health, channels.isNotEmpty()) {
+        if (channels.isNotEmpty()) while (true) { healthSummary = health.summary(); delay(15_000) }
     }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Favourite channels", style = MaterialTheme.typography.headlineSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!editing) Button(onClick = {
+                if (!editing && channels.isNotEmpty()) Button(onClick = {
                     gridMode = !gridMode
                     prefs.edit().putBoolean("grid_mode", gridMode).apply()
                 }) { Text(if (gridMode) "Shelves" else "Grid view") }
-                Button(onClick = { editing = !editing; picked = null }) { Text(if (editing) "Done" else "Reorder") }
+                Button(onClick = {
+                    editing = !editing
+                    adding = editing && channels.isEmpty()
+                    picked = null
+                }) { Text(if (editing) "Done" else "Reorder") }
             }
+        }
+        if (!editing && channels.isEmpty()) {
+            Text("No channels in your shelves yet. Choose Reorder to add saved TV channels.",
+                style = MaterialTheme.typography.bodySmall, color = Color(0xFFAAA5B6))
         }
         if (!editing && healthSummary.first > 0) {
             Text("${healthSummary.first} live sources monitored · ${healthSummary.second} cooling down",
@@ -105,6 +120,31 @@ internal fun LumoraFavouriteShelves(
         }
         if (editing) {
             Text("Select a channel, then move it left, right, or to the other row.", style = MaterialTheme.typography.bodySmall)
+            Button(onClick = { adding = !adding }) { Text(if (adding) "Hide saved items" else "Add or remove saved channels") }
+            if (adding) {
+                Text("Select saved items that are live channels. This does not remove anything from your library.",
+                    style = MaterialTheme.typography.bodySmall, color = Color(0xFFAAA5B6))
+                if (candidateItems.isEmpty()) {
+                    Text("Save a channel from an addon in your library first.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(vertical = 6.dp, horizontal = 3.dp)) {
+                        items(candidateItems.distinctBy { it.shelfKey() }, key = { it.shelfKey() }) { item ->
+                            val included = item.shelfKey() in manuallyAdded
+                            FavouriteChannelTile(
+                                channel = item, selected = included, accent = accent,
+                                onClick = {
+                                    onToggleMembership(item)
+                                    picked = if (included) null else item.shelfKey()
+                                },
+                                onLongClick = {},
+                                onFocused = {},
+                                statusLabel = if (included) "Added · select to remove" else "Add to shelves"
+                            )
+                        }
+                    }
+                }
+            }
             val selected = picked?.takeIf { it in byKey }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(selected?.let { byKey[it]?.name } ?: "No channel selected", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -113,7 +153,7 @@ internal fun LumoraFavouriteShelves(
                 Button(enabled = selected != null, onClick = { selected?.let { persist(order.transfer(it)) } }) { Text("Move to other row") }
             }
         }
-        for ((index, keys) in listOf(order.first, order.second).withIndex()) {
+        if (channels.isNotEmpty() || editing) for ((index, keys) in listOf(order.first, order.second).withIndex()) {
             val name = if (index == 0) firstName else secondName
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 if (editing) {
@@ -182,7 +222,8 @@ private fun FavouriteChannelTile(
     accent: Color,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    onFocused: () -> Unit
+    onFocused: () -> Unit,
+    statusLabel: String? = null
 ) {
     Surface(
         onClick = onClick,
@@ -207,7 +248,8 @@ private fun FavouriteChannelTile(
             }
             Text(channel.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
             val quality = LiveSourcePolicy.identity(channel.name).quality
-            Text(if (quality == LiveSourcePolicy.Quality.UNKNOWN) "LIVE" else quality.name, color = accent, style = MaterialTheme.typography.labelSmall)
+            Text(statusLabel ?: if (quality == LiveSourcePolicy.Quality.UNKNOWN) "LIVE" else quality.name,
+                color = accent, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }

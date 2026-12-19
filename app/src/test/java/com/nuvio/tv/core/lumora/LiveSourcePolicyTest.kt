@@ -50,4 +50,19 @@ class LiveSourcePolicyTest {
         assertEquals(listOf("C","D","B","E"), moved.second)
         assertEquals(listOf("C","B","E"), moved.reconcile(listOf("A","B","C","E")).second)
     }
+    @Test fun `saved generic TV channels can be explicitly included without misclassifying series`() {
+        assertTrue(belongsOnFavouriteShelf("channel", "one", emptySet()))
+        assertTrue(belongsOnFavouriteShelf("CHANNEL", "one", emptySet()))
+        assertFalse(belongsOnFavouriteShelf("tv", "two", emptySet()))
+        assertTrue(belongsOnFavouriteShelf("tv", "two", setOf("two")))
+        assertFalse(belongsOnFavouriteShelf("tv", "other", setOf("two")))
+        assertFalse(belongsOnFavouriteShelf("series", "three", setOf("two")))
+    }
+    @Test fun `temporarily hidden saved channels retain their shelf assignment`() {
+        val saved = FavouriteShelfOrder(listOf("A", "B"), listOf("C"))
+        val visible = saved.reconcile(listOf("A", "C"))
+        val updated = visible.transfer("C").preserveUnavailable(saved, setOf("A", "C"))
+        assertEquals(listOf("A", "C", "B"), updated.first)
+        assertTrue(updated.second.isEmpty())
+    }
 }

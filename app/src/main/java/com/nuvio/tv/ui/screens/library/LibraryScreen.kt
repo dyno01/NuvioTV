@@ -176,6 +176,32 @@ fun LibraryScreen(
     val layoutContext = LocalContext.current
     val layoutPrefs = remember(layoutContext) { layoutContext.getSharedPreferences("lumora_library_layout", android.content.Context.MODE_PRIVATE) }
     var listLayout by rememberSaveable { mutableStateOf(layoutPrefs.getBoolean("list", false)) }
+    val shelfPrefs = remember(layoutContext, shelfProfileId) {
+        layoutContext.getSharedPreferences("lumora_shelves_$shelfProfileId", android.content.Context.MODE_PRIVATE)
+    }
+    var manuallyAdded by remember(shelfPrefs) {
+        mutableStateOf(readFavouriteShelfKeys(shelfPrefs.getString("manual_channels", null)).toSet())
+    }
+    fun onToggleChannelMembership(item: com.nuvio.tv.domain.model.LibraryEntry) {
+        val key = item.shelfKey()
+        manuallyAdded = if (key in manuallyAdded) manuallyAdded - key else manuallyAdded + key
+        shelfPrefs.edit().putString("manual_channels", org.json.JSONArray(manuallyAdded.toList()).toString()).apply()
+    }
+    val favouriteChannels = remember(uiState.allItems, manuallyAdded) {
+        uiState.allItems.filter {
+            com.nuvio.tv.core.lumora.belongsOnFavouriteShelf(it.type,
+                if (manuallyAdded.isEmpty()) "" else it.shelfKey(), manuallyAdded)
+        }
+    }
+    val favouriteKeys = remember(favouriteChannels) { favouriteChannels.map { it.shelfKey() }.toSet() }
+    val regularVisibleItems = remember(uiState.visibleItems, favouriteKeys) {
+        if (favouriteKeys.isEmpty()) uiState.visibleItems else uiState.visibleItems.filterNot { it.shelfKey() in favouriteKeys }
+    }
+    val shelfCandidates = remember(uiState.allItems) {
+        uiState.allItems.filterNot { it.type.equals("channel", true) }
+            .sortedWith(compareBy<com.nuvio.tv.domain.model.LibraryEntry> { !it.type.equals("tv", true) }
+                .thenBy { it.addonBaseUrl.isNullOrBlank() }.thenBy { it.name.lowercase() })
+    }
     var selectedViewMode by rememberSaveable { mutableStateOf(LibraryViewMode.Saved) }
     val servers by serversViewModel.servers.collectAsState()
     val serverShelves by serversViewModel.shelves.collectAsState()
@@ -193,8 +219,8 @@ fun LibraryScreen(
         mutableStateOf(serversViewModel.focusedShelfKey?.let { key -> serversViewModel.focusedIndexes[key]?.let { key to it } })
     }
     var lastFocusedPosterKey by rememberSaveable { mutableStateOf<String?>(null) }
-    val visibleItemKeys = remember(uiState.visibleItems) {
-        uiState.visibleItems.map { "${it.type}:${it.id}" }
+    val visibleItemKeys = remember(regularVisibleItems) {
+        regularVisibleItems.map { "${it.type}:${it.id}" }
     }
     val visibleItemIndexByKey = remember(visibleItemKeys) {
         visibleItemKeys.withIndex().associate { (index, key) -> key to index }
@@ -448,6 +474,19 @@ fun LibraryScreen(
         }
 
         if (viewMode == LibraryViewMode.Saved) {
+            // Always show the shelf entry point; addons sometimes label live channels as "tv".
+            item(key = "lumora_favourite_shelves", span = { GridItemSpan(maxLineSpan) }) {
+                LumoraFavouriteShelves(
+                    channels = favouriteChannels,
+                    candidateItems = shelfCandidates,
+                    manuallyAdded = manuallyAdded,
+                    onToggleMembership = { onToggleChannelMembership(it) },
+                    profileId = shelfProfileId,
+                    onPlay = { onPlayChannel(it.id, it.type, it.addonBaseUrl) },
+                    onOptions = { viewModel.posterOptions.show(it.toMetaPreview(), it.addonBaseUrl) }
+                )
+            }
+
             item(span = { GridItemSpan(maxLineSpan) }) {
                 LibrarySelectorsRow(
                     sourceMode = uiState.sourceMode,
@@ -493,18 +532,6 @@ fun LibraryScreen(
                         expandedPicker = null
                     }
                 )
-            }
-
-            val favouriteChannels = uiState.allItems.filter { it.type.equals("channel", true) }
-            if (favouriteChannels.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    LumoraFavouriteShelves(
-                        channels = favouriteChannels,
-                        profileId = shelfProfileId,
-                        onPlay = { onPlayChannel(it.id, it.type, it.addonBaseUrl) },
-                        onOptions = { viewModel.posterOptions.show(it.toMetaPreview(), it.addonBaseUrl) }
-                    )
-                }
             }
 
             if (viewModel.launcherSupported) {
@@ -563,7 +590,7 @@ fun LibraryScreen(
                 }
             }
 
-            items(uiState.visibleItems.filterNot { it.type.equals("channel", true) }, key = { "${it.type}:${it.id}" }) { item ->
+            items(regularVisibleItems, key = { "${it.type}:${it.id}" }) { item ->
                 val focusKey = "${item.type}:${item.id}"
                 val isSeries = item.type.equals("series", ignoreCase = true) || item.type.equals("tv", ignoreCase = true)
                 val previewForLongPress = remember(item) {
