@@ -9,6 +9,10 @@ object LiveSourcePolicy {
     enum class Quality { SD, HD, FHD, UHD, UNKNOWN }
     data class Identity(val name: String, val quality: Quality)
     private val suffix = Regex("""(?:[\s(\[|_-]+)(ultra\s*hd|full\s*hd|fhd|uhd|4k|2160p|1080p|720p|576p|540p|480p|360p|hd|sd)[\s)\]]*$""", RegexOption.IGNORE_CASE)
+    // Observed in PenguPlay: CRIC is a source-group label, not part of the channel name.
+    // Do not strip arbitrary prefixes: language/region/edition can identify different channels.
+    private val cricGroup = Regex("""^(?:📺\s*)?cric\s*\|\|\s*""", RegexOption.IGNORE_CASE)
+    private val tvIcon = Regex("""^📺\s*""")
     private val qualityPattern = Regex("""\b(ultra\s*hd|full\s*hd|fhd|uhd|4k|2160p|1080p|720p|576p|540p|480p|360p|hd|sd)\b""", RegexOption.IGNORE_CASE)
     private val paid = Regex("""\b(paid\s+(?:only|server|subscription)|premium\s+only|requires?\s+(?:a\s+)?(?:paid\s+)?subscription|subscription\s+required|premium\s+subscription|subscribe\s+to\s+(?:watch|play)|purchase\s+required)\b""", RegexOption.IGNORE_CASE)
 
@@ -22,7 +26,7 @@ object LiveSourcePolicy {
         else -> Quality.UNKNOWN
     }
     fun identity(title: String): Identity {
-        var base = normalized(title)
+        var base = normalized(title).replaceFirst(cricGroup, "").replaceFirst(tvIcon, "").trim()
         var variant = Quality.UNKNOWN
         while (true) {
             val match = suffix.find(base) ?: break

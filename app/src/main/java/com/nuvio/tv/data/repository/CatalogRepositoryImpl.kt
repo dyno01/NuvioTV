@@ -326,7 +326,8 @@ class CatalogRepositoryImpl(
         fun record(result: List<com.nuvio.tv.domain.model.MetaPreview>?, code: Int? = null, hasMore: Boolean = false) {
             com.nuvio.tv.core.diagnostics.LumoraLiveDiagnostics.catalog(
                 context, addonBaseUrl, addonName, catalogId, catalogName, type, skip,
-                extraArgs.toSortedMap().toString(), elapsedRealtimeMs() - startedAt, result, code, hasMore
+                extraArgs.toSortedMap().toString(), elapsedRealtimeMs() - startedAt, result, code, hasMore,
+                searched = extraArgs.keys.any { it.equals("search", true) }
             )
         }
         val response = try {

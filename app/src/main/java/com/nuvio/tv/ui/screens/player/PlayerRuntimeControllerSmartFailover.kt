@@ -60,49 +60,64 @@ private fun CatalogDescriptor.liveCatalog() = type == ContentType.TV || type == 
 
 /** The search is metadata-only; no parallel players or video probes are opened. */
 private suspend fun PlayerRuntimeController.findLiveCatalogMatches(
-    addons: List<Addon>, identity: LiveSourcePolicy.Identity, query: String
+    addons: List<Addon>, identity: LiveSourcePolicy.Identity
 ): List<LiveCatalogMatch> = coroutineScope {
     val jobs = addons.flatMap { addon -> addon.catalogs.filter { it.liveCatalog() }.map { addon to it } }
-        .sortedByDescending { (_, catalog) -> catalog.extra.any { it.name.equals("search", true) } ||
-            catalog.extraSupported.any { it.equals("search", true) } }
-        .take(64)
+        // Channel listings are more likely to contain a stable station than event/highlight lists.
+        .sortedBy { (_, catalog) -> when {
+            catalog.name.contains("channels", true) || catalog.name.contains("iptv", true) ||
+                catalog.name.contains("jio tv", true) -> 0
+            catalog.name.contains("highlights", true) || catalog.name.contains("upcoming", true) -> 2
+            else -> 1
+        } }.take(64)
     val result = mutableListOf<LiveCatalogMatch>()
-    // Preserve already completed batches if slow catalogs hit the overall budget.
+    // Metadata only. Preserve completed batches if slow catalogs hit the overall budget.
     withTimeoutOrNull(21_000L) {
-    for (batch in jobs.chunked(4)) {
-        result += batch.map { (addon, catalog) -> async {
-            val supportsSearch = catalog.extra.any { it.name.equals("search", true) } ||
-                catalog.extraSupported.any { it.equals("search", true) } || catalog.extraRequired.any { it.equals("search", true) }
-            val supportsSkip = catalog.extra.any { it.name.equals("skip", true) } ||
-                catalog.extraSupported.any { it.equals("skip", true) }
-            val args = mutableMapOf<String, String>()
-            for (extra in catalog.extra.filter { it.isRequired && !it.name.equals("search", true) && !it.name.equals("skip", true) }) {
-                val value = extra.defaultValue ?: extra.options?.firstOrNull() ?: return@async emptyList()
-                args[extra.name] = value
-            }
-            if (catalog.extraRequired.any { it !in args.keys && !it.equals("search", true) && !it.equals("skip", true) }) return@async emptyList()
-            if (supportsSearch) args["search"] = query
-            val matches = mutableListOf<LiveCatalogMatch>()
-            var skip = 0
-            repeat(if (supportsSkip) 3 else 1) {
-                val row = withTimeoutOrNull(3500) {
-                    catalogRepository.getCatalog(
-                        addon.baseUrl, addon.id, addon.displayName, catalog.id, catalog.name,
-                        catalog.apiType, skip = skip, skipStep = catalog.pageSize ?: 100,
-                        extraArgs = args, supportsSkip = supportsSkip
-                    ).first { it !is NetworkResult.Loading }
-                } as? NetworkResult.Success ?: return@async matches
-                val page = row.data
-                page.items.filter { item ->
-                    (item.type == ContentType.CHANNEL || item.type == ContentType.TV) &&
-                        LiveSourcePolicy.sameChannel(identity, LiveSourcePolicy.identity(item.name))
-                }.forEach { matches += LiveCatalogMatch(addon, it.apiType, it.id, LiveSourcePolicy.identity(it.name).quality) }
-                if (!page.hasMore || page.items.isEmpty() || matches.isNotEmpty()) return@async matches
-                skip = page.nextSkip.takeIf { it > skip } ?: (skip + page.skipStep.coerceAtLeast(1))
-            }
-            matches
-        } }.awaitAll().flatten()
-    }
+        for (batch in jobs.chunked(4)) {
+            result += batch.map { (addon, catalog) -> async {
+                val searchRequired = catalog.extra.any { it.name.equals("search", true) && it.isRequired } ||
+                    catalog.extraRequired.any { it.equals("search", true) }
+                val supportsSearch = searchRequired || catalog.extra.any { it.name.equals("search", true) } ||
+                    catalog.extraSupported.any { it.equals("search", true) }
+                val supportsSkip = catalog.extra.any { it.name.equals("skip", true) } ||
+                    catalog.extraSupported.any { it.equals("skip", true) }
+                val args = mutableMapOf<String, String>()
+                for (extra in catalog.extra.filter { it.isRequired && !it.name.equals("search", true) && !it.name.equals("skip", true) }) {
+                    val value = extra.defaultValue ?: extra.options?.firstOrNull() ?: return@async emptyList()
+                    args[extra.name] = value
+                }
+                if (catalog.extraRequired.any { it !in args.keys && !it.equals("search", true) && !it.equals("skip", true) }) return@async emptyList()
+
+                suspend fun findPages(query: String?, maxPages: Int): List<LiveCatalogMatch> {
+                    val requestArgs = args.toMutableMap()
+                    if (query != null) requestArgs["search"] = query
+                    val matches = mutableListOf<LiveCatalogMatch>()
+                    var skip = 0
+                    repeat(if (supportsSkip) maxPages else 1) {
+                        val row = withTimeoutOrNull(3500) {
+                            catalogRepository.getCatalog(
+                                addon.baseUrl, addon.id, addon.displayName, catalog.id, catalog.name,
+                                catalog.apiType, skip = skip, skipStep = catalog.pageSize ?: 100,
+                                extraArgs = requestArgs, supportsSkip = supportsSkip
+                            ).first { it !is NetworkResult.Loading }
+                        } as? NetworkResult.Success ?: return matches
+                        val page = row.data
+                        page.items.filter { item ->
+                            (item.type == ContentType.CHANNEL || item.type == ContentType.TV) &&
+                                LiveSourcePolicy.sameChannel(identity, LiveSourcePolicy.identity(item.name))
+                        }.forEach { matches += LiveCatalogMatch(addon, it.apiType, it.id, LiveSourcePolicy.identity(it.name).quality) }
+                        if (!page.hasMore || page.items.isEmpty() || matches.isNotEmpty()) return matches
+                        skip = page.nextSkip.takeIf { it > skip } ?: (skip + page.skipStep.coerceAtLeast(1))
+                    }
+                    return matches
+                }
+                // Search the canonical name (not CRIC/provider decoration or quality suffix).
+                // Some addons advertise search but do not index all their channels.
+                val found = if (supportsSearch) findPages(identity.name, 3) else emptyList()
+                if (found.isNotEmpty() || searchRequired) found
+                else findPages(null, 2)
+            } }.awaitAll().flatten()
+        }
     }
     result.distinctBy { Triple(it.addon.baseUrl, it.type, it.id) }
 }
@@ -195,7 +210,8 @@ internal fun PlayerRuntimeController.startLumoraHealthMonitor() {
                                 val addons = withTimeoutOrNull(2000) { addonRepository.getInstalledAddons().first() }
                                     .orEmpty().filter { it.enabled }
                                 val ordered = lumoraProviderPreferences.prioritize(addons, profileId)
-                                session.resolvedIds = findLiveCatalogMatches(ordered, LiveSourcePolicy.identity(channelTitle()), channelTitle())
+                                session.resolvedIds = findLiveCatalogMatches(ordered, LiveSourcePolicy.identity(channelTitle()))
+                                liveDiagnostic("catalog_matches_found", count = session.resolvedIds.orEmpty().size)
                                 session.discoveryAt = android.os.SystemClock.elapsedRealtime()
                             } catch (cancelled: CancellationException) { throw cancelled }
                             catch (_: Exception) { /* metadata discovery is best-effort */ }
@@ -286,8 +302,14 @@ internal fun PlayerRuntimeController.tryLumoraLiveFailover(message: String, reco
         }
         val next = withTimeoutOrNull(32_000) {
             candidate(directMatches) ?: run {
-                val matches = session.resolvedIds ?: findLiveCatalogMatches(orderedAddons, identity, channel)
-                    .also { session.resolvedIds = it }
+                // A previously empty or expired discovery is not evidence that other addons are unavailable.
+                val matches = session.resolvedIds?.takeIf {
+                    it.isNotEmpty() && android.os.SystemClock.elapsedRealtime() - session.discoveryAt < 300_000L
+                } ?: findLiveCatalogMatches(orderedAddons, identity).also {
+                    session.resolvedIds = it
+                    session.discoveryAt = android.os.SystemClock.elapsedRealtime()
+                    liveDiagnostic("catalog_matches_found", count = it.size)
+                }
                 candidate(matches.filter { match -> orderedAddons.any { it.baseUrl == match.addon.baseUrl } }.sortedBy { if (it.addon.displayName == failedProvider) 0 else 1 })
             }
         }

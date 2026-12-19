@@ -65,4 +65,16 @@ class LiveSourcePolicyTest {
         assertEquals(listOf("A", "C", "B"), updated.first)
         assertTrue(updated.second.isEmpty())
     }
+    @Test fun `known PenguPlay CRIC group decoration is not a channel identity`() {
+        val decorated = LiveSourcePolicy.identity("📺 CRIC || STAR SPORTS 2 HINDI")
+        assertEquals("star sports 2 hindi", decorated.name)
+        assertTrue(LiveSourcePolicy.sameChannel(decorated, LiveSourcePolicy.identity("Star Sports 2 Hindi")))
+        assertFalse(LiveSourcePolicy.sameChannel(decorated, LiveSourcePolicy.identity("Star Sports 2 English")))
+        assertFalse(LiveSourcePolicy.sameChannel(decorated, LiveSourcePolicy.identity("Star Sports 1 Hindi")))
+        assertFalse(LiveSourcePolicy.sameChannel(decorated, LiveSourcePolicy.identity("Star Sports 2 Hindi HD")))
+        assertFalse(LiveSourcePolicy.sameChannel(decorated, LiveSourcePolicy.identity("India || Star Sports 2 Hindi")))
+        val explicitHd = LiveSourcePolicy.identity("📺 CRIC || STAR SPORTS 2 HINDI HD")
+        assertEquals(Quality.HD, explicitHd.quality)
+        assertTrue(LiveSourcePolicy.sameChannel(explicitHd, LiveSourcePolicy.identity("Star Sports 2 Hindi HD")))
+    }
 }

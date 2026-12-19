@@ -90,7 +90,7 @@ internal object LumoraLiveDiagnostics {
     @Synchronized fun catalog(
         context: Context, addonBase: String, addonName: String, catalogId: String, catalogName: String,
         type: String, skip: Int, variant: String, elapsedMs: Long, items: List<MetaPreview>?, code: Int? = null,
-        hasMore: Boolean = false
+        hasMore: Boolean = false, searched: Boolean = false
     ) {
         if (!live(type)) return
         collect(context) {
@@ -105,6 +105,7 @@ internal object LumoraLiveDiagnostics {
             save(context, "catalog_", key, CATALOG_LIMIT, JSONObject()
                 .put("addon_ref", addon).put("addon", label(addonName)).put("catalog_ref", catalog)
                 .put("catalog", label(catalogName)).put("type", label(type)).put("skip", skip)
+                .put("request_mode", if (searched) "search" else "browse")
                 .put("status", if (items != null) "success" else "error").put("http_code", code ?: JSONObject.NULL)
                 .put("elapsed_ms", elapsedMs.coerceAtLeast(0)).put("channel_count", items?.size ?: 0)
                 .put("has_more", hasMore).put("truncated", (items?.size ?: 0) > ITEM_LIMIT).put("channels", list))
