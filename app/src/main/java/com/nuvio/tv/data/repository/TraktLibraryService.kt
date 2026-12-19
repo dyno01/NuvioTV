@@ -76,6 +76,8 @@ class TraktLibraryService @Inject constructor(
     private val refreshMutex = Mutex()
     private val loadMutex = Mutex()
     private val storageMutex = Mutex()
+    // Guarded by loadMutex; prevent a disconnected profile from repopulating its cache.
+    private val clearedProfiles = mutableSetOf<Int>()
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     @Volatile
     private var lastRefreshMs: Long = 0L
@@ -93,15 +95,10 @@ class TraktLibraryService @Inject constructor(
         scope.launch {
             profileManager.activeProfileId
                 .collectLatest { profileId ->
-                    if (loadedProfileId != profileId) {
-                        profileGeneration += 1L
-                        loadedProfileId = null
-                        storedContent = null
-                        snapshotState.value = Snapshot()
-                        lastRefreshMs = 0L
-                    }
                     loadProfile(profileId)
-                    refresh(force = true)
+                    if (profileManager.activeProfileId.value == profileId) {
+                        refresh(force = false)
+                    }
                 }
         }
         scope.launch {
@@ -365,15 +362,18 @@ class TraktLibraryService @Inject constructor(
 
     suspend fun clearCurrentProfile() = withContext(Dispatchers.IO) {
         val profileId = profileManager.activeProfileId.value
-        storageMutex.withLock {
-            profileGeneration += 1L
-            storedContent = null
-            storage.remove(profileId)
-        }
-        if (profileId == profileManager.activeProfileId.value) {
-            loadedProfileId = profileId
-            snapshotState.value = Snapshot()
-            lastRefreshMs = 0L
+        loadMutex.withLock {
+            clearedProfiles.add(profileId)
+            if (profileId == profileManager.activeProfileId.value) {
+                profileGeneration += 1L
+                storedContent = null
+                snapshotState.value = Snapshot()
+                lastRefreshMs = 0L
+                loadedProfileId = profileId
+            }
+            storageMutex.withLock {
+                storage.remove(profileId)
+            }
         }
     }
 
@@ -383,7 +383,13 @@ class TraktLibraryService @Inject constructor(
     }
 
     private suspend fun loadProfile(profileId: Int) = loadMutex.withLock {
-        if (loadedProfileId == profileId) return@withLock
+        if (profileManager.activeProfileId.value != profileId || loadedProfileId == profileId) return@withLock
+        // Serialize invalidation and disk restore across the profile collector and observers.
+        profileGeneration += 1L
+        loadedProfileId = null
+        storedContent = null
+        snapshotState.value = Snapshot()
+        lastRefreshMs = 0L
         val generation = profileGeneration
         val restored = try {
             storage.load(profileId)
@@ -396,11 +402,11 @@ class TraktLibraryService @Inject constructor(
             null
         }
         if (isCurrent(profileId, generation)) {
-            loadedProfileId = profileId
-            if (restored != null && snapshotState.value.updatedAtMs == 0L) {
+            if (restored != null && profileId !in clearedProfiles) {
                 snapshotState.value = restored
                 storedContent = restored.listTabs to restored.entriesByList
             }
+            loadedProfileId = profileId
         }
     }
 
@@ -415,7 +421,7 @@ class TraktLibraryService @Inject constructor(
             if (!isCurrent(profileId, generation)) return@withLock
             try {
                 storage.save(profileId, payload)
-                storedContent = content
+                if (isCurrent(profileId, generation)) storedContent = content
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -465,21 +471,48 @@ class TraktLibraryService @Inject constructor(
         ensureLoaded()
         val profileId = profileManager.activeProfileId.value
         val generation = profileGeneration
-        val now = System.currentTimeMillis()
         return refreshMutex.withLock {
+            if (!isCurrent(profileId, generation) || loadedProfileId != profileId) return@withLock false
+            val wasCleared = loadMutex.withLock { profileId in clearedProfiles }
+            if (wasCleared) {
+                val authenticated = try {
+                    traktAuthService.getCurrentAuthState().isAuthenticated
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    false
+                }
+                if (!authenticated) return@withLock false
+            }
             if (!isCurrent(profileId, generation)) return@withLock false
+            val now = System.currentTimeMillis()
             if (!force && now - lastRefreshMs <= cacheTtlMs && snapshotState.value.updatedAtMs > 0L) {
                 return@withLock true
             }
 
             refreshingState.value = true
             try {
-                val previous = snapshotState.value
-                val refreshed = runCatching { fetchSnapshot() }.getOrNull()
-                if (!isCurrent(profileId, generation)) return@withLock false
-                val snapshotToUse = refreshed ?: previous
-                snapshotState.value = snapshotToUse
-                lastRefreshMs = now
+                val refreshed = try {
+                    fetchSnapshot()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    null
+                }
+                val accepted = loadMutex.withLock {
+                    if (!isCurrent(profileId, generation) || loadedProfileId != profileId) {
+                        false
+                    } else {
+                        if (refreshed != null) {
+                            clearedProfiles.remove(profileId)
+                            snapshotState.value = refreshed
+                        }
+                        // Preserve the restored snapshot on transient network errors.
+                        lastRefreshMs = now
+                        true
+                    }
+                }
+                if (!accepted) return@withLock false
                 if (refreshed != null) save(profileId, generation, refreshed)
                 refreshed != null
             } finally {

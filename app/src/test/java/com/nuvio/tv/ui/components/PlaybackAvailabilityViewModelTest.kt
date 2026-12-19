@@ -1,6 +1,7 @@
 package com.nuvio.tv.ui.components
 
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import com.nuvio.tv.core.build.AppFeaturePolicy
 import com.nuvio.tv.data.local.PluginDataStore
 import com.nuvio.tv.data.mediaserver.ServerRepository
@@ -20,6 +21,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -41,6 +43,7 @@ class PlaybackAvailabilityViewModelTest {
     fun `source changes update availability without fetching metadata or executing sources`() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val viewModelStore = ViewModelStore()
+        var viewModelJob: Job? = null
         try {
             val addons = MutableStateFlow<List<Addon>>(emptyList())
             val scrapers = MutableStateFlow<List<ScraperInfo>>(emptyList())
@@ -68,6 +71,7 @@ class PlaybackAvailabilityViewModelTest {
                 serverRepository,
                 serverStreams
             )
+            viewModelJob = viewModel.viewModelScope.coroutineContext[Job]
             viewModelStore.put("availability", viewModel)
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                 viewModel.availability.collect {}
@@ -108,6 +112,8 @@ class PlaybackAvailabilityViewModelTest {
             verify(exactly = 0) { metaRepository.getMeta(any(), any(), any()) }
         } finally {
             viewModelStore.clear()
+            // The Usenet producer runs on IO; wait for cancellation before removing Main.
+            viewModelJob?.join()
             runCurrent()
             Dispatchers.resetMain()
         }
@@ -117,6 +123,7 @@ class PlaybackAvailabilityViewModelTest {
     fun `ready usenet sources make movies playable and a failed read does not`() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val viewModelStore = ViewModelStore()
+        var viewModelJob: Job? = null
         try {
             val addonRepository = mockk<AddonRepository>()
             val pluginDataStore = mockk<PluginDataStore>()
@@ -141,6 +148,7 @@ class PlaybackAvailabilityViewModelTest {
             val viewModel = PlaybackAvailabilityViewModel(
                 addonRepository, pluginDataStore, metaRepository, usenetSettings, serverRepository, serverStreams
             )
+            viewModelJob = viewModel.viewModelScope.coroutineContext[Job]
             viewModelStore.put("availability", viewModel)
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                 viewModel.availability.collect {}
@@ -156,6 +164,8 @@ class PlaybackAvailabilityViewModelTest {
             assertTrue(viewModel.availability.value.canStream("movie", "server-item"))
         } finally {
             viewModelStore.clear()
+            // The Usenet producer runs on IO; wait for cancellation before removing Main.
+            viewModelJob?.join()
             runCurrent()
             Dispatchers.resetMain()
         }

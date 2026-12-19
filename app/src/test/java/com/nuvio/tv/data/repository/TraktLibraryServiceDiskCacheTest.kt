@@ -3,6 +3,7 @@ package com.nuvio.tv.data.repository
 import android.content.Context
 import com.nuvio.tv.R
 import com.nuvio.tv.core.profile.ProfileManager
+import com.nuvio.tv.data.local.TraktAuthState
 import com.nuvio.tv.data.remote.api.TraktApi
 import com.nuvio.tv.data.remote.dto.trakt.TraktIdsDto
 import com.nuvio.tv.data.remote.dto.trakt.TraktListIdsDto
@@ -68,7 +69,8 @@ class TraktLibraryServiceDiskCacheTest {
         activeProfileId: MutableStateFlow<Int> = MutableStateFlow(1),
         watchlistShows: suspend () -> Response<List<TraktListItemDto>>,
         personalLists: suspend () -> Response<List<TraktListSummaryDto>> = { Response.success(emptyList()) },
-        traktApiExtra: (TraktApi) -> Unit = {}
+        traktApiExtra: (TraktApi) -> Unit = {},
+        authenticated: () -> Boolean = { true }
     ): TraktLibraryService {
         val appContext = mockk<Context>(relaxed = true) {
             every { getString(R.string.library_watchlist) } returns "Watchlist"
@@ -102,6 +104,10 @@ class TraktLibraryServiceDiskCacheTest {
         traktApiExtra(traktApi)
 
         val traktAuthService = mockk<TraktAuthService>()
+        coEvery { traktAuthService.getCurrentAuthState() } coAnswers {
+            if (authenticated()) TraktAuthState(accessToken = "test-token", refreshToken = "test-refresh")
+            else TraktAuthState()
+        }
         coEvery {
             traktAuthService.executeAuthorizedRequest<Any>(any())
         } coAnswers {
@@ -312,18 +318,36 @@ class TraktLibraryServiceDiskCacheTest {
     @Test
     fun `disconnect clears memory state and the stored snapshot for the profile`() = runBlocking {
         val store = newStore()
+        val authenticated = AtomicBoolean(true)
+        val fetches = AtomicInteger(0)
         val service = createService(
             store = store,
-            watchlistShows = { Response.success(listOf(showItem("tt0000001", "Show"))) }
+            authenticated = authenticated::get,
+            watchlistShows = {
+                fetches.incrementAndGet()
+                Response.success(listOf(showItem("tt0000001", "Show")))
+            }
         )
 
         waitUntil { store.read(1) != null }
         assertNotNull(store.read(1))
 
+        authenticated.set(false)
         service.clearCurrentProfile()
+        val fetchesAtDisconnect = fetches.get()
 
         assertNull(store.read(1))
         assertTrue(withTimeout(2_000) { service.observeAllItems().first { it.isEmpty() } }.isEmpty())
+        service.ensureFresh()
+        service.refreshNow()
+        assertEquals(fetchesAtDisconnect, fetches.get())
+        assertNull(store.read(1))
+
+        // A new login must be able to restore the library normally.
+        authenticated.set(true)
+        service.refreshNow()
+        assertEquals(listOf("tt0000001"), service.observeAllItems().first().map { it.id })
+        assertNotNull(store.read(1))
     }
 
     @Test
