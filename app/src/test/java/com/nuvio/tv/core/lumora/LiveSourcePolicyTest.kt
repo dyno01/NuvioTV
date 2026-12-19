@@ -24,6 +24,13 @@ class LiveSourcePolicyTest {
         assertEquals(Quality.FHD, LiveSourcePolicy.streamQuality("HD", "1080p"))
         assertEquals(Quality.SD, LiveSourcePolicy.heightQuality(576))
     }
+    @Test fun `only fresh measured throughput can suggest a network bottleneck`() {
+        assertTrue(LiveSourcePolicy.networkConstrained(2_000_000, 4_000_000, 1_000))
+        assertFalse(LiveSourcePolicy.networkConstrained(8_000_000, 4_000_000, 1_000))
+        assertFalse(LiveSourcePolicy.networkConstrained(2_000_000, 4_000_000, 16_000))
+        assertFalse(LiveSourcePolicy.networkConstrained(0, 4_000_000, 1_000))
+        assertFalse(LiveSourcePolicy.networkConstrained(2_000_000, -1, 1_000))
+    }
     @Test fun `paid only detection is not a quality or channel-name filter`() {
         assertTrue(LiveSourcePolicy.paidOnly("Subscription required"))
         assertTrue(LiveSourcePolicy.paidOnly("Paid server"))
@@ -76,5 +83,22 @@ class LiveSourcePolicyTest {
         val explicitHd = LiveSourcePolicy.identity("📺 CRIC || STAR SPORTS 2 HINDI HD")
         assertEquals(Quality.HD, explicitHd.quality)
         assertTrue(LiveSourcePolicy.sameChannel(explicitHd, LiveSourcePolicy.identity("Star Sports 2 Hindi HD")))
+    }
+    @Test fun `quality before language matches the verified HD family without switching languages`() {
+        val playing = LiveSourcePolicy.identity("📺 CRIC || STAR SPORTS 2 HINDI")
+        val hd = LiveSourcePolicy.identity("Star Sports 2 HD Hindi")
+        val explicit720 = LiveSourcePolicy.identity("Star Sports 2 720p Hindi")
+        assertEquals("star sports 2 hindi", hd.name)
+        assertEquals(Quality.HD, hd.quality)
+        assertEquals("star sports 2", LiveSourcePolicy.catalogSearch(playing))
+        assertFalse(LiveSourcePolicy.sameChannel(playing, hd))
+        assertTrue(LiveSourcePolicy.sameChannelForPlayback(playing, hd, Quality.FHD))
+        assertFalse(LiveSourcePolicy.sameChannelForPlayback(playing, hd, Quality.UNKNOWN))
+        assertFalse(LiveSourcePolicy.sameChannelForPlayback(playing, hd, Quality.SD))
+        assertFalse(LiveSourcePolicy.sameChannelForPlayback(playing, LiveSourcePolicy.identity("Star Sports 2 HD English"), Quality.FHD))
+        assertFalse(LiveSourcePolicy.sameChannelForPlayback(playing, LiveSourcePolicy.identity("Star Sports 1 HD Hindi"), Quality.FHD))
+        assertTrue(LiveSourcePolicy.replacementQuality(playing, Quality.FHD, hd.quality, LiveSourcePolicy.genericHd("Star Sports 2 HD Hindi")))
+        assertFalse(LiveSourcePolicy.replacementQuality(playing, Quality.FHD, explicit720.quality, LiveSourcePolicy.genericHd("Star Sports 2 720p Hindi")))
+        assertFalse(LiveSourcePolicy.replacementQuality(playing, Quality.FHD, Quality.SD, false))
     }
 }

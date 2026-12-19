@@ -136,7 +136,8 @@ internal object LumoraLiveDiagnostics {
 
     @Synchronized fun playback(
         context: Context, event: String, addon: String?, channel: String, server: String?, url: String?,
-        quality: LiveSourcePolicy.Quality, durationMs: Long? = null, count: Int? = null, reason: String? = null
+        quality: LiveSourcePolicy.Quality, durationMs: Long? = null, count: Int? = null, reason: String? = null,
+        bandwidthBps: Long? = null, videoBitrateBps: Int? = null, bufferedMs: Long? = null
     ) = collect(context) {
         val p = prefs(context)
         val old = runCatching { JSONArray(p.getString("playback", "[]")) }.getOrDefault(JSONArray())
@@ -147,7 +148,10 @@ internal object LumoraLiveDiagnostics {
             .put("source_ref", LumoraDiagnosticPolicy.sourceRef(url)).put("quality", quality.name)
             .apply { if (durationMs != null) put("duration_ms", durationMs.coerceAtLeast(0))
                 if (count != null) put("count", count)
-                if (reason != null) put("reason", reason) })
+                if (reason != null) put("reason", reason)
+                if (bandwidthBps != null) put("bandwidth_bps", bandwidthBps)
+                if (videoBitrateBps != null) put("video_bitrate_bps", videoBitrateBps)
+                if (bufferedMs != null) put("buffered_ms", bufferedMs) })
         p.edit().putString("playback", next.toString()).apply()
     }
 

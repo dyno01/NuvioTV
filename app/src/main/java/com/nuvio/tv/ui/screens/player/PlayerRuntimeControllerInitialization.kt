@@ -525,23 +525,28 @@ internal fun PlayerRuntimeController.initializePlayer(
                 streamMime.lowercase().contains("mpegurl") ||
                 streamMime.lowercase().contains("m3u8")
             )
-            val rawBandwidthMeter = if (NuvioExoPlayerPerformanceHelper.enabled) {
+            // TV catalogs can contain live channels or series. Use the resilience profile
+            // for adaptive TV sources as well as confirmed/explicit live channels.
+            val resolvedStreamMime = currentStreamMimeType ?: PlayerMediaSourceFactory.inferMimeType(
+                url = url, filename = currentFilename, responseHeaders = currentStreamResponseHeaders
+            )
+            val isHlsStream = isHls || resolvedStreamMime == MimeTypes.APPLICATION_M3U8
+            val isDashStream = resolvedStreamMime == MimeTypes.APPLICATION_MPD
+            val resilientLive = isLumoraLiveChannel() ||
+                (contentType.equals("tv", true) && (isHlsStream || isDashStream))
+            val rawBandwidthMeter = if (resilientLive) {
+                DefaultBandwidthMeter.Builder(context)
+                    .setInitialBitrateEstimate(2_000_000L)
+                    .build()
+            } else if (NuvioExoPlayerPerformanceHelper.enabled) {
                 NuvioExoPlayerPerformanceHelper.buildBandwidthMeter(context)
             } else {
                 DefaultBandwidthMeter.Builder(context)
                     .setInitialBitrateEstimate(ADAPTIVE_INITIAL_BITRATE_ESTIMATE_BPS)
                     .build()
             }
-            val bandwidthMeter = SafeBandwidthMeter(rawBandwidthMeter, isHls)
-
-            val resolvedStreamMime = currentStreamMimeType ?: PlayerMediaSourceFactory.inferMimeType(
-                url = url,
-                filename = currentFilename,
-                responseHeaders = currentStreamResponseHeaders
-            )
-            val isHlsStream = isHls || resolvedStreamMime == MimeTypes.APPLICATION_M3U8
-            val isDashStream = resolvedStreamMime == MimeTypes.APPLICATION_MPD
-            val parallelActive = playerSettings.parallelNetworkEnabled && playerSettings.useParallelConnections
+            val bandwidthMeter = SafeBandwidthMeter(rawBandwidthMeter, isHls && !resilientLive)
+            val parallelActive = !resilientLive && playerSettings.parallelNetworkEnabled && playerSettings.useParallelConnections
             val useChunkSessionSource = parallelActive && !isHlsStream && !isDashStream
 
             val parallelOverheadMb = if (useChunkSessionSource) {
@@ -554,7 +559,22 @@ internal fun PlayerRuntimeController.initializePlayer(
             }
             currentParallelChunkOverheadMb = parallelOverheadMb
 
-            val loadControl = if (playerSettings.nuvioPerformanceModeEnabled) {
+            val loadControl = if (resilientLive) {
+                // Build a modest forward reserve without storing old live frames or
+                // opening competing range connections on a congested connection.
+                effectiveBackBufferDurationMs = 0
+                currentBitrateAwareLoadControl = null
+                val targetMb = minOf(MemoryBudget.budgetMb, if (MemoryBudget.isLowRamTier) 24 else 48)
+                val allocator = androidx.media3.exoplayer.upstream.DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE)
+                NuvioExoPlayerPerformanceHelper.liveAllocator = allocator
+                DefaultLoadControl.Builder()
+                    .setAllocator(allocator)
+                    .setTargetBufferBytes(targetMb * 1024 * 1024)
+                    .setBufferDurationsMs(15_000, 35_000, 2_500, 5_000)
+                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .setBackBuffer(0, false)
+                    .build()
+            } else if (playerSettings.nuvioPerformanceModeEnabled) {
                 effectiveBackBufferDurationMs = NuvioExoPlayerPerformanceHelper.backBufferMs
                 currentBitrateAwareLoadControl = null
                 Log.i(
@@ -633,13 +653,14 @@ internal fun PlayerRuntimeController.initializePlayer(
             // first frame, since the stream content is not known here.
             mediaSourceFactory.bufferEngineEnabled = playerSettings.bufferEngineEnabled
             mediaSourceFactory.bufferBudgetManaged = playerSettings.bufferBudgetManaged
-            mediaSourceFactory.vodCacheEnabled = playerSettings.vodCacheEnabled
+            mediaSourceFactory.vodCacheEnabled = !resilientLive && playerSettings.vodCacheEnabled
+            mediaSourceFactory.liveResilienceEnabled = resilientLive
             mediaSourceFactory.vodCacheSizeMode = playerSettings.vodCacheSizeMode
             mediaSourceFactory.vodCacheSizeMb = playerSettings.vodCacheSizeMb
             mediaSourceFactory.nativeEngineEnabled = playerSettings.nuvioPerformanceModeEnabled
 
             mediaSourceFactory.nuvioPerformanceModeEnabled = playerSettings.nuvioPerformanceModeEnabled
-            if (playerSettings.parallelNetworkEnabled && !isTorrentStream) {
+            if (!resilientLive && playerSettings.parallelNetworkEnabled && !isTorrentStream) {
                 mediaSourceFactory.useParallelConnections = playerSettings.useParallelConnections
                 mediaSourceFactory.parallelConnectionCount = playerSettings.parallelConnectionCount
                 mediaSourceFactory.parallelChunkSizeKb = playerSettings.parallelChunkSizeKb
@@ -703,10 +724,10 @@ internal fun PlayerRuntimeController.initializePlayer(
             }
             // ── Track Selector Setup ──
             val adaptiveTrackSelectionFactory = AdaptiveTrackSelection.Factory(
-                ADAPTIVE_QUALITY_INCREASE_MIN_DURATION_MS,
-                AdaptiveTrackSelection.DEFAULT_MAX_DURATION_FOR_QUALITY_DECREASE_MS,
+                if (resilientLive) 10_000 else ADAPTIVE_QUALITY_INCREASE_MIN_DURATION_MS,
+                if (resilientLive) 12_000 else AdaptiveTrackSelection.DEFAULT_MAX_DURATION_FOR_QUALITY_DECREASE_MS,
                 AdaptiveTrackSelection.DEFAULT_MIN_DURATION_TO_RETAIN_AFTER_DISCARD_MS,
-                AdaptiveTrackSelection.DEFAULT_BANDWIDTH_FRACTION
+                if (resilientLive) 0.65f else AdaptiveTrackSelection.DEFAULT_BANDWIDTH_FRACTION
             )
             trackSelector = object : DefaultTrackSelector(context, adaptiveTrackSelectionFactory) {
                 override fun selectAllTracks(
@@ -1999,6 +2020,10 @@ internal fun PlayerRuntimeController.initializePlayer(
                         totalBytesLoaded: Long,
                         bitrateEstimate: Long
                     ) {
+                        if (resilientLive) {
+                            lumoraLiveSession.bandwidthBps = bitrateEstimate.takeIf { it > 0 } ?: 0L
+                            lumoraLiveSession.bandwidthAtMs = android.os.SystemClock.elapsedRealtime()
+                        }
                         playbackAnalyticsDiagnostics.onBandwidthEstimate(
                             eventTime = eventTime,
                             totalLoadTimeMs = totalLoadTimeMs,

@@ -120,6 +120,7 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
         parallelStartupPrefetchUnlocked.set(true)
     }
 
+    var liveResilienceEnabled: Boolean = false
     var useParallelConnections: Boolean = PlayerSettings.DEFAULT_USE_PARALLEL_CONNECTIONS
     var parallelConnectionCount: Int = PlayerSettings.DEFAULT_PARALLEL_CONNECTION_COUNT
     var parallelChunkSizeKb: Int = PlayerSettings.DEFAULT_PARALLEL_CHUNK_SIZE_KB
@@ -238,6 +239,13 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
         }
 
         val mediaItemBuilder = MediaItem.Builder().setUri(url)
+        if (liveResilienceEnabled && (isHls || isDash)) {
+            // Media3 applies this only to live windows; the manifest still bounds the offset.
+            mediaItemBuilder.setLiveConfiguration(MediaItem.LiveConfiguration.Builder()
+                .setTargetOffsetMs(15_000L)
+                .setMaxPlaybackSpeed(1.0f)
+                .build())
+        }
         resolvedMimeType?.let(mediaItemBuilder::setMimeType)
         filename?.takeIf { it.isNotBlank() }?.let(mediaItemBuilder::setMediaId)
         // Adaptive sources index their own segments, so a custom key only applies to progressive.
