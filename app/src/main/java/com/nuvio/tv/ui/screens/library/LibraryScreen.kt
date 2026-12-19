@@ -1677,7 +1677,7 @@ private fun LumoraLibraryListRow(
         onClick = onClick,
         shape = shape,
         containerColor = NuvioTheme.colors.BackgroundCard,
-        focusedBorder = Border(border = BorderStroke(5.dp, Color(0xFF22D3EE)), shape = shape),
+        focusedBorder = Border(border = NuvioTheme.focusRing.premiumBorder(2.5.dp), shape = shape),
         focusedScale = 1.01f,
         onTouchLongClick = onOptions,
         modifier = Modifier.fillMaxWidth()

@@ -22,6 +22,15 @@ class NuvioFocusRingStyle internal constructor(
         })
     }
 
+    // A luminous, theme-aware edge: bright top-left reflection, tint on the
+    // lower edge, and a soft pearl return. No expensive blur or moving shader.
+    private val premiumBrush = Brush.linearGradient(
+        listOf(Color.White, solidColor.copy(alpha = 0.98f),
+            solidColor.copy(alpha = 0.82f), Color.White.copy(alpha = 0.92f))
+    )
+
+    fun premiumBorder(width: Dp): BorderStroke = BorderStroke(width, premiumBrush)
+
     fun border(width: Dp, alpha: Float = 1f): BorderStroke {
         return BorderStroke(width, brush(alpha))
     }

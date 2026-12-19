@@ -89,8 +89,8 @@ object NuvioComponents {
             height = 189.dp,
             cornerRadius = 12.dp,
             contentPadding = 8.dp,
-            focusedBorderWidth = 5.dp,
-            focusedScale = 1.04f
+            focusedBorderWidth = 3.dp,
+            focusedScale = 1.035f
         ),
         backdropCard = NuvioCardComponentTokens(
             width = 320.dp,

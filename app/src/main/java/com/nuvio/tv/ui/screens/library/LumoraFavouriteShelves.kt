@@ -29,6 +29,7 @@ import com.nuvio.tv.domain.model.LibraryEntry
 import org.json.JSONArray
 import kotlinx.coroutines.delay
 import com.nuvio.tv.data.local.LumoraLiveHealth
+import com.nuvio.tv.ui.theme.NuvioTheme
 
 private fun LibraryEntry.shelfKey() = LiveSourcePolicy.hash("$type|$id|${addonBaseUrl.orEmpty()}")
 private fun readRow(raw: String?): List<String> = runCatching {
@@ -36,7 +37,7 @@ private fun readRow(raw: String?): List<String> = runCatching {
     List(array.length()) { array.getString(it) }
 }.getOrDefault(emptyList())
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun LumoraFavouriteShelves(
     channels: List<LibraryEntry>,
@@ -51,6 +52,7 @@ internal fun LumoraFavouriteShelves(
     val order = remember(stored, byKey) { stored.reconcile(byKey.keys.toList()) }
     var firstName by remember(prefs) { mutableStateOf(prefs.getString("first_name", "Favourites") ?: "Favourites") }
     var secondName by remember(prefs) { mutableStateOf(prefs.getString("second_name", "More favourites") ?: "More favourites") }
+    var gridMode by remember(prefs) { mutableStateOf(prefs.getBoolean("grid_mode", false)) }
     var editing by remember(profileId) { mutableStateOf(false) }
     var picked by remember(profileId) { mutableStateOf<String?>(null) }
     var focused by remember(profileId) { mutableStateOf<String?>(null) }
@@ -70,7 +72,13 @@ internal fun LumoraFavouriteShelves(
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Favourite channels", style = MaterialTheme.typography.headlineSmall)
-            Button(onClick = { editing = !editing; picked = null }) { Text(if (editing) "Done" else "Reorder") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!editing) Button(onClick = {
+                    gridMode = !gridMode
+                    prefs.edit().putBoolean("grid_mode", gridMode).apply()
+                }) { Text(if (gridMode) "Shelves" else "Grid view") }
+                Button(onClick = { editing = !editing; picked = null }) { Text(if (editing) "Done" else "Reorder") }
+            }
         }
         if (!editing && healthSummary.first > 0) {
             Text("${healthSummary.first} live sources monitored · ${healthSummary.second} cooling down",
@@ -126,38 +134,80 @@ internal fun LumoraFavouriteShelves(
             }
             if (keys.isEmpty()) {
                 Text("Move saved channels here", color = Color(0xFFAAA5B6), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 12.dp))
-            } else LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 6.dp, horizontal = 3.dp)) {
-                items(keys, key = { it }) { key ->
-                    val channel = byKey[key] ?: return@items
-                    val selected = editing && picked == key
-                    Surface(
-                        onClick = { if (editing) picked = key else onPlay(channel) },
-                        onLongClick = { if (editing) picked = key else onOptions(channel) },
-                        modifier = Modifier.width(146.dp).onFocusChanged { if (it.isFocused) focused = key },
-                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
-                        colors = ClickableSurfaceDefaults.colors(
-                            containerColor = if (selected) Color(0xFF463668) else Color(0xFF211E2B),
-                            focusedContainerColor = Color(0xFF403452),
-                            contentColor = Color.White, focusedContentColor = Color.White
-                        ),
-                        border = ClickableSurfaceDefaults.border(
-                            border = Border(BorderStroke(if (selected) 2.dp else 1.dp, if (selected) accent else Color(0xFF34303E)), shape = RoundedCornerShape(14.dp)),
-                            focusedBorder = Border(BorderStroke(2.dp, accent), shape = RoundedCornerShape(14.dp))
-                        ),
-                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f)
+            } else {
+                val renderTile: @Composable (String) -> Unit = { channelKey ->
+                    byKey[channelKey]?.let { channel ->
+                        FavouriteChannelTile(
+                            channel = channel,
+                            selected = editing && picked == channelKey,
+                            accent = accent,
+                            onClick = { if (editing) picked = channelKey else onPlay(channel) },
+                            onLongClick = { if (editing) picked = channelKey else onOptions(channel) },
+                            onFocused = { focused = channelKey }
+                        )
+                    }
+                }
+                if (gridMode && !editing) {
+                    // Limit composed cards on low-memory TVs. Each group has its
+                    // own expandable grid and shares its saved shelf ordering.
+                    var limit by remember(profileId, index) { mutableStateOf(24) }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            Box(Modifier.fillMaxWidth().height(67.dp).clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFF34313E)), contentAlignment = Alignment.Center) {
-                                ChannelArtwork(channel, Modifier.fillMaxSize().padding(5.dp))
-                            }
-                            Text(channel.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-                            val quality = LiveSourcePolicy.identity(channel.name).quality
-                            Text(if (quality == LiveSourcePolicy.Quality.UNKNOWN) "LIVE" else quality.name, color = accent, style = MaterialTheme.typography.labelSmall)
+                        keys.take(limit).forEach { channelKey ->
+                            key(channelKey) { renderTile(channelKey) }
                         }
+                    }
+                    if (keys.size > limit) {
+                        Button(onClick = { limit += 24 }) { Text("Show more (${keys.size - limit})") }
+                    }
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(vertical = 6.dp, horizontal = 3.dp)) {
+                        items(keys, key = { it }) { channelKey -> renderTile(channelKey) }
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun FavouriteChannelTile(
+    channel: LibraryEntry,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onFocused: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        onLongClick = onLongClick,
+        modifier = Modifier.width(146.dp).onFocusChanged { if (it.isFocused) onFocused() },
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) Color(0xFF463668) else Color(0xFF211E2B),
+            focusedContainerColor = Color(0xFF302A3C),
+            contentColor = Color.White, focusedContentColor = Color.White
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border(BorderStroke(if (selected) 2.dp else 1.dp, if (selected) accent else Color(0xFF34303E)), shape = RoundedCornerShape(14.dp)),
+            focusedBorder = Border(NuvioTheme.focusRing.premiumBorder(2.5.dp), shape = RoundedCornerShape(14.dp))
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.035f)
+    ) {
+        Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Box(Modifier.fillMaxWidth().height(67.dp).clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF34313E)), contentAlignment = Alignment.Center) {
+                ChannelArtwork(channel, Modifier.fillMaxSize().padding(5.dp))
+            }
+            Text(channel.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+            val quality = LiveSourcePolicy.identity(channel.name).quality
+            Text(if (quality == LiveSourcePolicy.Quality.UNKNOWN) "LIVE" else quality.name, color = accent, style = MaterialTheme.typography.labelSmall)
         }
     }
 }

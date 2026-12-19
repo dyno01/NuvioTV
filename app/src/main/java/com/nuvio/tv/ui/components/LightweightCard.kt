@@ -670,15 +670,17 @@ private class LightweightCardVisualNode(
     private fun DrawScope.drawBorderOutline() {
         val border = focusedBorder
         val borderShape = if (border.shape == DefaultBorderShape) shape else border.shape
-        val mainWidth = maxOf(5.dp.toPx(), border.border.width.toPx())
+        val mainWidth = border.border.width.toPx().coerceIn(2.dp.toPx(), 3.5.dp.toPx())
         inset(inset = -border.inset.toPx()) {
             val outline = borderOutlineCache.get(borderShape, size, layoutDirection, this)
-            drawOutline(outline, color = Color.Black.copy(alpha = 0.95f),
-                style = Stroke(width = mainWidth + 4.dp.toPx(), cap = StrokeCap.Round))
-            drawOutline(outline, color = Color(0xFF22D3EE),
+            // Separate the luminous edge from bright artwork, with a restrained
+            // halo made from vector strokes instead of a blur/shadow layer.
+            drawOutline(outline, color = Color.Black.copy(alpha = 0.64f),
+                style = Stroke(width = mainWidth + 2.dp.toPx(), cap = StrokeCap.Round))
+            drawOutline(outline, brush = border.border.brush, alpha = 0.13f,
+                style = Stroke(width = mainWidth + 5.dp.toPx(), cap = StrokeCap.Round))
+            drawOutline(outline, brush = border.border.brush,
                 style = Stroke(width = mainWidth, cap = StrokeCap.Round))
-            drawOutline(outline, color = Color.White.copy(alpha = 0.9f),
-                style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round))
         }
     }
 }

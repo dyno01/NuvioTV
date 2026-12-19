@@ -394,7 +394,7 @@ fun ContentCard(
             shape = cardShape,
             containerColor = Color.Transparent,
             focusedBorder = Border(
-                border = NuvioTheme.focusRing.border(posterCardStyle.focusedBorderWidth),
+                border = NuvioTheme.focusRing.premiumBorder(posterCardStyle.focusedBorderWidth),
                 shape = cardShape
             ),
             focusedScale = posterCardStyle.focusedScale,
