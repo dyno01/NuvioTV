@@ -40,6 +40,7 @@ internal class LumoraLiveSession {
     var discoveryJob: Job? = null
     var discoveryAt = 0L
     var expectedQuality = LiveSourcePolicy.Quality.UNKNOWN
+    var qualityVerificationAt = 0L
     var url = ""
     var samples = LiveBufferWindow()
     var healthySeconds = 0
@@ -126,7 +127,14 @@ private suspend fun PlayerRuntimeController.findLiveCatalogMatches(
             } }.awaitAll().flatten()
         }
     }
-    result.distinctBy { Triple(it.addon.baseUrl, it.type, it.id) }
+    val unique = result.distinctBy { Triple(it.addon.baseUrl, it.type, it.id) }
+    // Report each installed live addon's match count, including 0.
+    addons.filter { addon -> addon.catalogs.any { it.liveCatalog() } }.forEach { addon ->
+        LumoraLiveDiagnostics.playback(context, "catalog_matches_by_addon", addon.displayName,
+            channelTitle(), null, null, actualQuality,
+            count = unique.count { it.addon.baseUrl == addon.baseUrl })
+    }
+    unique
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -198,13 +206,25 @@ internal fun PlayerRuntimeController.startLumoraHealthMonitor() {
                 session.observedAtMs = now
                 session.firstFrameRecorded = false
                 session.bufferStartMs = 0
+                session.qualityVerificationAt = 0L
+                session.nextBufferFailoverAt = 0L
+                session.bandwidthBps = 0L
+                session.bandwidthAtMs = 0L
                 liveDiagnostic("source_selected")
             }
             if (sourceFallbackJob?.isActive == true || state.error != null || currentStreamUrl.isBlank()) continue
             if (hasRenderedFirstFrame) {
                 val actual = LiveSourcePolicy.heightQuality(currentVideoHeight)
-                if (session.expectedQuality != LiveSourcePolicy.Quality.UNKNOWN && actual != LiveSourcePolicy.Quality.UNKNOWN) {
-                    if (actual != session.expectedQuality && !supportsLiveQuality(session.expectedQuality)) {
+                if (session.expectedQuality != LiveSourcePolicy.Quality.UNKNOWN) {
+                    if (session.qualityVerificationAt == 0L) session.qualityVerificationAt = now
+                    val supported = supportsLiveQuality(session.expectedQuality)
+                    if (actual == LiveSourcePolicy.Quality.UNKNOWN && !supported) {
+                        if (now - session.qualityVerificationAt >= 8_000L) {
+                            tryLumoraLiveFailover("Replacement server quality could not be verified")
+                        }
+                        continue
+                    }
+                    if (actual != session.expectedQuality && !supported) {
                         tryLumoraLiveFailover("Replacement server reported a different picture quality")
                         continue
                     }
@@ -331,7 +351,11 @@ internal fun PlayerRuntimeController.tryLumoraLiveFailover(message: String, reco
             for (batch in matches.chunked(4)) {
                 val streams = coroutineScope { batch.map { match -> async {
                     val response = withTimeoutOrNull(5000) { streamRepository.getStreamsFromAddon(match.addon, match.type, match.id) }
-                    (response as? NetworkResult.Success)?.data.orEmpty().map { stream ->
+                    val found = (response as? NetworkResult.Success)?.data.orEmpty()
+                    if (found.isEmpty()) LumoraLiveDiagnostics.playback(context, "replacement_candidates",
+                        match.addon.displayName, channel, null, null, requiredQuality, count = 0,
+                        reason = "empty_or_lookup_failed")
+                    found.map { stream ->
                         val labels = arrayOf(stream.quality, stream.name, stream.title, stream.description)
                         val announced = LiveSourcePolicy.streamQuality(*labels)
                         val quality = announced.takeUnless { it == LiveSourcePolicy.Quality.UNKNOWN } ?: match.declaredQuality
@@ -341,32 +365,60 @@ internal fun PlayerRuntimeController.tryLumoraLiveFailover(message: String, reco
                         Triple(stream, quality, generic)
                     }
                 } }.awaitAll().flatten() }
+                fun eligibleSource(stream: Stream) = LumoraLiveHealth.direct(stream) &&
+                    stream.url != failedUrl && stream.url !in session.triedUrls
+                fun qualityEligible(quality: LiveSourcePolicy.Quality, generic: Boolean) =
+                    LiveSourcePolicy.replacementQuality(identity, requiredQuality, quality, generic) ||
+                        LiveSourcePolicy.unlabelledProbe(identity, requiredQuality, quality)
                 val eligible = lumoraHealth.available(channel, streams.filter { (stream, quality, generic) ->
-                    LumoraLiveHealth.direct(stream) && stream.url != failedUrl && stream.url !in session.triedUrls &&
-                        LiveSourcePolicy.replacementQuality(identity, requiredQuality, quality, generic)
+                    eligibleSource(stream) && qualityEligible(quality, generic)
                 }.map { it.first })
+                // Explain why matching catalog entries did or did not yield a usable stream.
+                streams.groupBy { it.first.addonName }.forEach { (addonName, candidates) ->
+                    val qualityRejected = candidates.count { (stream, quality, generic) ->
+                        eligibleSource(stream) && !qualityEligible(quality, generic)
+                    }
+                    val available = eligible.count { it.addonName == addonName }
+                    LumoraLiveDiagnostics.playback(context, "replacement_candidates", addonName, channel,
+                        null, null, requiredQuality, count = available)
+                    if (qualityRejected > 0) LumoraLiveDiagnostics.playback(context, "replacement_rejected_quality",
+                        addonName, channel, null, null, requiredQuality, count = qualityRejected)
+                    val unavailable = candidates.size - qualityRejected - available
+                    if (unavailable > 0) LumoraLiveDiagnostics.playback(context, "replacement_rejected_unavailable",
+                        addonName, channel, null, null, requiredQuality, count = unavailable,
+                        reason = "non_direct_paid_tried_or_cooldown")
+                }
                 val exactAdvertised = streams.filter { (_, quality, _) -> quality == requiredQuality }
                     .map { it.first.url }.toSet()
+                val unlabelled = streams.filter { (_, quality, _) -> quality == LiveSourcePolicy.Quality.UNKNOWN }
+                    .map { it.first.url }.toSet()
                 val ranked = LumoraServerPreferences.ordered(context, profileId, eligible)
-                    .sortedWith(compareBy<Stream> { if (it.url in exactAdvertised) 0 else 1 }
+                    .sortedWith(compareBy<Stream> { when (it.url) { in exactAdvertised -> 0; in unlabelled -> 2; else -> 1 } }
                         .thenBy { lumoraHealth.failures(lumoraHealth.key(channel, it)) }
                         .thenBy { lumoraHealth.playbackCost(lumoraHealth.key(channel, it)) })
                 ranked.firstOrNull()?.let { return it }
             }
             return null
         }
-        val next = withTimeoutOrNull(32_000) {
-            candidate(directMatches) ?: run {
-                // A previously empty or expired discovery is not evidence that other addons are unavailable.
-                val matches = session.resolvedIds?.takeIf {
-                    it.isNotEmpty() && android.os.SystemClock.elapsedRealtime() - session.discoveryAt < 300_000L
-                } ?: findLiveCatalogMatches(orderedAddons, identity, requiredQuality).also {
-                    session.resolvedIds = it
-                    session.discoveryAt = android.os.SystemClock.elapsedRealtime()
-                    liveDiagnostic("catalog_matches_found", count = it.size)
-                }
-                candidate(matches.filter { match -> orderedAddons.any { it.baseUrl == match.addon.baseUrl } }.sortedBy { if (it.addon.displayName == failedProvider) 0 else 1 })
+        suspend fun matchingCatalogs(): List<LiveCatalogMatch> {
+            // A previously empty or expired discovery is not evidence that other addons are unavailable.
+            val matches = session.resolvedIds?.takeIf {
+                it.isNotEmpty() && android.os.SystemClock.elapsedRealtime() - session.discoveryAt < 300_000L
+            } ?: findLiveCatalogMatches(orderedAddons, identity, requiredQuality).also {
+                session.resolvedIds = it
+                session.discoveryAt = android.os.SystemClock.elapsedRealtime()
+                liveDiagnostic("catalog_matches_found", count = it.size)
             }
+            return matches.filter { match -> orderedAddons.any { it.baseUrl == match.addon.baseUrl } }
+        }
+        val next = withTimeoutOrNull(32_000) {
+            // Sustained buffering: prefer another addon's backend instead of repeatedly
+            // visiting the same backend. For hard startup errors try the fast direct ID first.
+            if (!recoverable) candidate(directMatches)?.let { return@withTimeoutOrNull it }
+            val matches = matchingCatalogs()
+            candidate(matches.filter { it.addon.displayName != failedProvider })
+                ?: (if (recoverable) candidate(directMatches) else null)
+                ?: candidate(matches.filter { it.addon.displayName == failedProvider })
         }
         if (currentStreamUrl != failedUrl || isInBackground || userPausedManually || !connectedForFailover()) return@launch
         if (recoverable && _uiState.value.isPlaying && !_uiState.value.isBuffering) {

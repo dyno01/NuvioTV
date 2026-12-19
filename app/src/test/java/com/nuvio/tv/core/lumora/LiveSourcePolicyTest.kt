@@ -101,4 +101,52 @@ class LiveSourcePolicyTest {
         assertFalse(LiveSourcePolicy.replacementQuality(playing, Quality.FHD, explicit720.quality, LiveSourcePolicy.genericHd("Star Sports 2 720p Hindi")))
         assertFalse(LiveSourcePolicy.replacementQuality(playing, Quality.FHD, Quality.SD, false))
     }
+    @Test fun `observed Indian catalog prefixes preserve channel language and quality`() {
+        val current = LiveSourcePolicy.identity("📺 CRIC || STAR SPORTS 1 HINDI")
+        fun candidate(name: String) = LiveSourcePolicy.sameChannelForPlayback(current, LiveSourcePolicy.identity(name), Quality.FHD)
+        assertTrue(candidate("ASIA-IN| STAR SPORTS 1 HINDI FHD"))
+        assertTrue(candidate("IN| STAR SPORTS 1 HINDI FHD"))
+        assertTrue(candidate("📺 IN | Sport: Star Sports 1 Hindi HD"))
+        assertTrue(candidate("📺 SPORTS┃ STAR SPORTS 1 HD HINDI"))
+        assertFalse(candidate("UK-IN| STAR SPORTS 1 HINDI FHD"))
+        assertFalse(candidate("PK| STAR SPORTS 1 HINDI FHD"))
+        assertFalse(candidate("IN| STAR SPORTS 1 FHD"))
+        assertFalse(candidate("IN| STAR SPORTS 1 ENGLISH FHD"))
+        assertFalse(candidate("IN| STAR SPORTS 2 HINDI FHD"))
+        assertFalse(candidate("IN| STAR SPORTS 1 HINDI SD"))
+        assertEquals(LiveSourcePolicy.identity("Star Sports 1 English HD"), LiveSourcePolicy.identity("📺 IN | Sport: Star Sports 1 Eng HD"))
+        assertEquals(Quality.FHD, LiveSourcePolicy.identity("📺 CRIC || STAR SPORTS 1 HINDI ᶠᴴᴰ").quality)
+        assertEquals(Quality.FHD, LiveSourcePolicy.streamQuality("ᶠᴴᴰ"))
+    }
+
+    @Test fun `missing resolution in a catalog does not bypass stream quality validation`() {
+        val current = LiveSourcePolicy.identity("ASIA-IN| STAR SPORTS 2 FHD")
+        val unlabelled = LiveSourcePolicy.identity("📺 WC┃ STAR SPORTS 2")
+        assertTrue(LiveSourcePolicy.sameChannelForPlayback(current, unlabelled, Quality.FHD))
+        assertFalse(LiveSourcePolicy.replacementQuality(current, Quality.FHD, Quality.UNKNOWN, false))
+        assertFalse(LiveSourcePolicy.replacementQuality(current, Quality.FHD, Quality.SD, false))
+        assertTrue(LiveSourcePolicy.replacementQuality(current, Quality.FHD, Quality.FHD, false))
+        assertFalse(LiveSourcePolicy.sameChannelForPlayback(current,
+            LiveSourcePolicy.identity("Star Sports 2 Hindi"), Quality.FHD))
+    }
+
+    @Test fun `Marathi station aliases preserve explicit resolution and reject other editions`() {
+        fun identity(name: String) = LiveSourcePolicy.identity(name)
+        assertEquals(identity("ABP Majha HD"), identity("IN| ABP Maza Marathi HD"))
+        assertEquals(identity("Saam TV HD"), identity("Saam Marathi HD"))
+        assertEquals(identity("Zee Talkies HD"), identity("Zee Talkies Marathi HD"))
+        assertEquals("abp ma", LiveSourcePolicy.catalogSearch(identity("ABP Maza")))
+        assertEquals("saam", LiveSourcePolicy.catalogSearch(identity("Saam TV")))
+        assertFalse(LiveSourcePolicy.sameChannel(identity("Zee Talkies HD"), identity("Zee Talkies SD")))
+        assertFalse(LiveSourcePolicy.sameChannel(identity("ABP Majha"), identity("ABP News")))
+        assertFalse(LiveSourcePolicy.sameChannel(identity("Saam TV"), identity("Saam TV English")))
+    }
+
+    @Test fun `unlabelled automatic streams need runtime verification and no explicit edition`() {
+        assertTrue(LiveSourcePolicy.unlabelledProbe(LiveSourcePolicy.identity("ABP Majha"), Quality.SD, Quality.UNKNOWN))
+        assertFalse(LiveSourcePolicy.unlabelledProbe(LiveSourcePolicy.identity("Zee Talkies HD"), Quality.FHD, Quality.UNKNOWN))
+        assertFalse(LiveSourcePolicy.unlabelledProbe(LiveSourcePolicy.identity("Saam TV"), Quality.FHD, Quality.SD))
+        assertFalse(LiveSourcePolicy.unlabelledProbe(LiveSourcePolicy.identity("Saam TV"), Quality.UNKNOWN, Quality.UNKNOWN))
+    }
+
 }
