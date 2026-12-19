@@ -1,0 +1,53 @@
+package com.nuvio.tv.core.lumora
+
+import com.nuvio.tv.core.lumora.LiveSourcePolicy.Quality
+import org.junit.Assert.*
+import org.junit.Test
+
+class LiveSourcePolicyTest {
+    @Test fun `channel matches are exact and preserve editions`() {
+        fun matches(a: String, b: String) = LiveSourcePolicy.sameChannel(LiveSourcePolicy.identity(a), LiveSourcePolicy.identity(b))
+        assertTrue(matches("Zee Talkies HD", " ZEE TALKIES [HD] "))
+        assertTrue(matches("Zee Talkies", "Zee Talkies SD"))
+        assertFalse(matches("Zee Talkies", "Zee Talkies HD"))
+        assertFalse(matches("Zee Talkies HD", "Zee Talkies FHD"))
+        assertFalse(matches("Zee Talkies HD", "Zee Marathi HD"))
+        assertFalse(matches("Star Sports 1 Hindi HD", "Star Sports 1 English HD"))
+        assertFalse(matches("Channel +", "Channel"))
+        assertFalse(matches("Channel 1", "Channel 10"))
+    }
+    @Test fun `known quality is never silently downgraded`() {
+        val channel = LiveSourcePolicy.identity("Zee Talkies HD")
+        assertFalse(LiveSourcePolicy.compatibleQuality(channel, Quality.FHD, Quality.HD))
+        assertFalse(LiveSourcePolicy.compatibleQuality(channel, Quality.HD, Quality.UNKNOWN))
+        assertTrue(LiveSourcePolicy.compatibleQuality(channel, Quality.HD, Quality.HD))
+        assertEquals(Quality.FHD, LiveSourcePolicy.streamQuality("HD", "1080p"))
+        assertEquals(Quality.SD, LiveSourcePolicy.heightQuality(576))
+    }
+    @Test fun `paid only detection is not a quality or channel-name filter`() {
+        assertTrue(LiveSourcePolicy.paidOnly("Subscription required"))
+        assertTrue(LiveSourcePolicy.paidOnly("Paid server"))
+        assertFalse(LiveSourcePolicy.paidOnly("Premium HD channel"))
+        assertFalse(LiveSourcePolicy.paidOnly("Free HD"))
+    }
+    @Test fun `sustained and recurrent buffering are detected`() {
+        val window = LiveBufferWindow()
+        repeat(11) { assertFalse(window.sample(true)) }
+        assertTrue(window.sample(true))
+        window.reset()
+        repeat(19) { assertFalse(window.sample(true)); assertFalse(window.sample(false)) }
+        assertTrue(window.sample(true))
+        window.reset()
+        repeat(60) { assertFalse(window.sample(false)) }
+        assertEquals(600_000L, LiveBufferWindow.cooldownMs(1))
+        assertEquals(3_600_000L, LiveBufferWindow.cooldownMs(10))
+    }
+    @Test fun `shelf order persists moves without duplicates`() {
+        val initial = FavouriteShelfOrder(emptyList(), emptyList()).reconcile(listOf("A", "B", "C", "D"))
+        assertEquals(listOf("A","B"), initial.first)
+        val moved = initial.move("B", -1).transfer("B").reconcile(listOf("A", "B", "C", "D", "E"))
+        assertEquals(listOf("A"), moved.first)
+        assertEquals(listOf("C","D","B","E"), moved.second)
+        assertEquals(listOf("C","B","E"), moved.reconcile(listOf("A","B","C","E")).second)
+    }
+}

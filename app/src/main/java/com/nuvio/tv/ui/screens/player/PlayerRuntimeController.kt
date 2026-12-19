@@ -77,6 +77,8 @@ class PlayerRuntimeController(
     internal val metaRepository: MetaRepository,
     internal val streamRepository: StreamRepository,
     internal val addonRepository: AddonRepository,
+    internal val catalogRepository: com.nuvio.tv.domain.repository.CatalogRepository,
+    internal val lumoraProviderPreferences: com.nuvio.tv.data.local.VoiceSearchPreferences,
     internal val pluginManager: PluginManager,
     internal val subtitleRepository: com.nuvio.tv.domain.repository.SubtitleRepository,
     internal val parentalGuideRepository: ParentalGuideRepository,
@@ -285,6 +287,9 @@ class PlayerRuntimeController(
     internal var sourceFallbackAttempts = sourcesTriedBeforePlayback?.attempts ?: 0
     internal val sourceFallbackTriedKeys = sourcesTriedBeforePlayback?.keys.orEmpty().toMutableSet()
     internal var sourceFallbackJob: Job? = null
+    internal val lumoraLiveSession = LumoraLiveSession()
+    internal val lumoraHealth = com.nuvio.tv.data.local.LumoraLiveHealth(context, profileId)
+    internal var lumoraHealthMonitorJob: Job? = null
     internal var sourceStartupTimeoutJob: Job? = null
 
     fun getCurrentStreamUrl(): String = currentStreamUrl
@@ -920,6 +925,9 @@ class PlayerRuntimeController(
     }
 
     fun onCleared() {
+        lumoraHealthMonitorJob?.cancel()
+        lumoraLiveSession.discoveryJob?.cancel()
+        sourceFallbackJob?.cancel()
         playerSession.close()
         stopServerPlayback()
         cancelStreamFallback()

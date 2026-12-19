@@ -503,7 +503,14 @@ class StreamScreenViewModel @Inject constructor(
                 val cached = streamLinkCacheDataStore.getValid(
                     contentKey = streamCacheKey,
                     maxAgeMs = playerSettings.streamReuseLastLinkCacheHours * 60L * 60L * 1000L
-                )
+                )?.takeUnless { link ->
+                    if (!contentType.equals("channel", true)) false
+                    else {
+                        val health = com.nuvio.tv.data.local.LumoraLiveHealth(context, playbackProfileId)
+                        com.nuvio.tv.core.lumora.LiveSourcePolicy.paidOnly(link.streamName, link.streamDescription) ||
+                            health.hidden(health.key(contentName?.takeIf { it.isNotBlank() } ?: title, link.addonName, link.streamName, link.url))
+                    }
+                }
                 // A Usenet release opens again like a chosen result, with today's providers, unless
                 // it has failed since or no provider is enabled; the list then shows as usual.
                 val cachedUsenet = cached?.nzbUrl?.let { nzbUrl ->
@@ -617,7 +624,13 @@ class StreamScreenViewModel @Inject constructor(
                     addonStreamGroups,
                     sourceOrder,
                     preferredServerNames
-                ).map { group -> group.copy(streams = com.nuvio.tv.data.local.LumoraServerPreferences.ordered(context, playbackProfileId, group.streams)) }
+                 ).map { group ->
+                    val ordered = com.nuvio.tv.data.local.LumoraServerPreferences.ordered(context, playbackProfileId, group.streams)
+                    val visible = if (contentType.equals("channel", true))
+                        com.nuvio.tv.data.local.LumoraLiveHealth(context, playbackProfileId).available(contentName?.takeIf { it.isNotBlank() } ?: title, ordered)
+                    else ordered
+                    group.copy(streams = visible)
+                }.filter { it.streams.isNotEmpty() }
 
                 // Preserve badges already computed by prior badge jobs so they
                 // don't vanish when repository emits fresh (badge-less) streams.

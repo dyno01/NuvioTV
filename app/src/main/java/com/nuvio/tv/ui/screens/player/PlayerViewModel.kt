@@ -56,6 +56,8 @@ class PlayerViewModel @Inject constructor(
     private val metaRepository: MetaRepository,
     private val streamRepository: StreamRepository,
     private val addonRepository: AddonRepository,
+    private val catalogRepository: com.nuvio.tv.domain.repository.CatalogRepository,
+    private val lumoraProviderPreferences: com.nuvio.tv.data.local.VoiceSearchPreferences,
     private val pluginManager: PluginManager,
     private val subtitleRepository: com.nuvio.tv.domain.repository.SubtitleRepository,
     private val parentalGuideRepository: ParentalGuideRepository,
@@ -120,6 +122,8 @@ class PlayerViewModel @Inject constructor(
         metaRepository = metaRepository,
         streamRepository = streamRepository,
         addonRepository = addonRepository,
+        catalogRepository = catalogRepository,
+        lumoraProviderPreferences = lumoraProviderPreferences,
         pluginManager = pluginManager,
         subtitleRepository = subtitleRepository,
         parentalGuideRepository = parentalGuideRepository,
@@ -163,6 +167,7 @@ class PlayerViewModel @Inject constructor(
 
     init {
         controller.bindParty()
+        controller.startLumoraHealthMonitor()
     }
 
     val party: com.nuvio.tv.core.party.PartyRepository

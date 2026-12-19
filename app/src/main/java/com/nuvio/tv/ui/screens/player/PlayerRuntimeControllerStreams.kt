@@ -62,7 +62,7 @@ internal fun PlayerRuntimeController.scheduleSourceBadgeApplication() {
                     badgedByKey[s.sourceBadgeMergeKey()] ?: s
                 }
                 val selectedAddon = current.sourceSelectedAddonFilter
-                val fullFiltered = updatedAll.filterByAddon(selectedAddon)
+                val fullFiltered = lumoraVisibleLiveStreams(updatedAll).filterByAddon(selectedAddon)
                 sourceFilterFullList = fullFiltered
                 val pageEnd = current.sourceFilteredStreams.size.coerceAtMost(fullFiltered.size)
                     .coerceAtLeast(SOURCE_FILTER_PAGE_SIZE.coerceAtMost(fullFiltered.size))
@@ -193,6 +193,9 @@ internal fun PlayerRuntimeController.loadSourceStreams(forceRefresh: Boolean) {
     val state = _uiState.value
     val hasCachedPayload = state.sourceAllStreams.isNotEmpty() || state.sourceStreamsError != null
 
+    // Reevaluate cooldowns when the saved source list is opened again.
+    if (isLumoraLiveChannel() && hasCachedPayload) filterSourceStreamsByAddon(state.sourceSelectedAddonFilter)
+
     // Fully completed cache hit — nothing to do
     if (!forceRefresh && requestKey == sourceStreamsCacheRequestKey && hasCachedPayload && sourceStreamsFetchCompleted) {
         return
@@ -282,7 +285,7 @@ internal fun PlayerRuntimeController.loadSourceStreams(forceRefresh: Boolean) {
                             availableAddons
                         }
                         val selectedAddon = it.sourceSelectedAddonFilter?.takeIf { name -> name in mergedAvailableAddons }
-                        val filteredStreams = badgePreserved.filterByAddon(selectedAddon)
+                        val filteredStreams = lumoraVisibleLiveStreams(badgePreserved).filterByAddon(selectedAddon)
                         sourceFilterFullList = filteredStreams
                         val paginatedStreams = if (filteredStreams.size > SOURCE_FILTER_PAGE_SIZE) {
                             filteredStreams.subList(0, SOURCE_FILTER_PAGE_SIZE)
@@ -388,7 +391,7 @@ private fun PlayerRuntimeController.replacePreparedSourceStream(
             state
         } else {
             val selectedAddon = state.sourceSelectedAddonFilter
-            val fullFiltered = updatedStreams.filterByAddon(selectedAddon)
+            val fullFiltered = lumoraVisibleLiveStreams(updatedStreams).filterByAddon(selectedAddon)
             sourceFilterFullList = fullFiltered
             val pageEnd = state.sourceFilteredStreams.size.coerceAtMost(fullFiltered.size)
                 .coerceAtLeast(SOURCE_FILTER_PAGE_SIZE.coerceAtMost(fullFiltered.size))
@@ -418,7 +421,7 @@ internal fun PlayerRuntimeController.dismissSourcesPanel() {
 
 internal fun PlayerRuntimeController.filterSourceStreamsByAddon(addonName: String?) {
     val allStreams = _uiState.value.sourceAllStreams
-    val fullFiltered = allStreams.filterByAddon(addonName)
+    val fullFiltered = lumoraVisibleLiveStreams(allStreams).filterByAddon(addonName)
     sourceFilterFullList = fullFiltered
     val paginatedStreams = if (fullFiltered.size > SOURCE_FILTER_PAGE_SIZE) {
         fullFiltered.subList(0, SOURCE_FILTER_PAGE_SIZE)
@@ -994,7 +997,7 @@ internal fun PlayerRuntimeController.switchToSourceStream(
     nextEpisodeAutoPlayJob?.cancel()
     nextEpisodeAutoPlayJob = null
 
-    val resumePositionMs = currentPlaybackPositionMs()?.coerceAtLeast(0L) ?: 0L
+    val resumePositionMs = if (isLumoraLiveChannel()) 0L else currentPlaybackPositionMs()?.coerceAtLeast(0L) ?: 0L
     flushPlaybackSnapshotForSwitchOrExit()
 
     val newHeaders = PlayerMediaSourceFactory.sanitizeHeaders(
@@ -2551,3 +2554,7 @@ private fun List<AddonStreams>.withoutAddonsWhenContinuingPlugin(bingeGroup: Str
         if (streams.isEmpty()) null else group.copy(streams = streams)
     }
 }
+
+private fun PlayerRuntimeController.lumoraVisibleLiveStreams(streams: List<Stream>): List<Stream> =
+    if (isLumoraLiveChannel()) lumoraHealth.available(contentName?.takeIf { it.isNotBlank() } ?: title, streams)
+    else streams

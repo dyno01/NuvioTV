@@ -2158,6 +2158,15 @@ fun PlayerRuntimeController.onEvent(
             filterSourceStreamsByAddon(event.addonName)
         }
         is PlayerEvent.OnSourceStreamSelected -> {
+            if (isLumoraLiveChannel()) {
+                sourceFallbackJob?.cancel()
+                lumoraLiveSession.expectedQuality = com.nuvio.tv.core.lumora.LiveSourcePolicy.Quality.UNKNOWN
+                lumoraLiveSession.quality = com.nuvio.tv.core.lumora.LiveSourcePolicy.Quality.UNKNOWN
+                lumoraLiveSession.samples.reset()
+                lumoraLiveSession.switchCount = 0
+                lumoraLiveSession.triedUrls.clear()
+                lumoraLiveSession.hasSwitchedProvider = currentAddonName != event.stream.addonName
+            }
             beginStreamFallbackSession(event.stream, _uiState.value.sourceFilteredStreams.ifEmpty { _uiState.value.sourceAllStreams })
             switchToSourceStream(event.stream)
         }

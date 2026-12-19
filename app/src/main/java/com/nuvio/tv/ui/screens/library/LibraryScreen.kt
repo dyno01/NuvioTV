@@ -148,11 +148,14 @@ fun LibraryScreen(
     serversViewModel: LibraryServersViewModel = hiltViewModel(),
     showBuiltInHeader: Boolean = true,
     onNavigateToDetail: (String, String, String?) -> Unit,
+    onPlayChannel: (String, String, String?) -> Unit = onNavigateToDetail,
     onNavigateToCatalogSeeAll: (String, String, String) -> Unit = { _, _, _ -> },
     onCloudPlaybackResolved: (CloudLibraryPlaybackInfo) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val shelfProfileId by viewModel.activeProfileId.collectAsState()
     val launcherBusy by viewModel.launcherBusy.collectAsState()
+    var showLauncherSettings by rememberSaveable { mutableStateOf(false) }
     val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
     val watchedSeriesIds by viewModel.watchedSeriesIds.collectAsState()
     val activityContext = LocalContext.current
@@ -492,10 +495,23 @@ fun LibraryScreen(
                 )
             }
 
+            val favouriteChannels = uiState.allItems.filter { it.type.equals("channel", true) }
+            if (favouriteChannels.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    LumoraFavouriteShelves(
+                        channels = favouriteChannels,
+                        profileId = shelfProfileId,
+                        onPlay = { onPlayChannel(it.id, it.type, it.addonBaseUrl) },
+                        onOptions = { viewModel.posterOptions.show(it.toMetaPreview(), it.addonBaseUrl) }
+                    )
+                }
+            }
+
             if (viewModel.launcherSupported) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("TV home screen", style = MaterialTheme.typography.titleMedium)
+                        Button(onClick = { showLauncherSettings = !showLauncherSettings }) { Text(if (showLauncherSettings) "Hide TV home settings" else "TV home screen settings") }
+                        if (showLauncherSettings) {
                         Text("Share saved titles and channels with the TV launcher. Everyone using this TV may see their names in home rows and system search. Updates automatically while the app process is running.",
                             style = MaterialTheme.typography.bodySmall, color = NuvioTheme.colors.TextSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -505,6 +521,7 @@ fun LibraryScreen(
                             Button(onClick = viewModel::removeLauncherLibrary, enabled = !launcherBusy) {
                                 Text("Remove rows")
                             }
+                        }
                         }
                     }
                 }
@@ -522,27 +539,6 @@ fun LibraryScreen(
                 }
             }
 
-            val favouriteChannels = uiState.allItems.filter { it.type.equals("channel", true) }
-            if (favouriteChannels.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text("Favourite channels", style = MaterialTheme.typography.titleMedium)
-                }
-                items(favouriteChannels, key = { "favourite:${it.id}:${it.addonBaseUrl}" }) { channel ->
-                    if (listLayout) LumoraLibraryListRow(
-                        item = channel,
-                        onClick = { onNavigateToDetail(channel.id, channel.type, channel.addonBaseUrl) },
-                        onOptions = { viewModel.posterOptions.show(channel.toMetaPreview(), channel.addonBaseUrl) }
-                    ) else GridContentCard(
-                        item = channel.toMetaPreview(),
-                        posterCardStyle = posterCardStyle,
-                        isWatched = false,
-                        isInLibrary = true,
-                        showLabel = true,
-                        onClick = { onNavigateToDetail(channel.id, channel.type, channel.addonBaseUrl) },
-                        onLongPress = { viewModel.posterOptions.show(channel.toMetaPreview(), channel.addonBaseUrl) }
-                    )
-                }
-            }
             if (uiState.visibleItems.isEmpty() && favouriteChannels.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     val title = when {

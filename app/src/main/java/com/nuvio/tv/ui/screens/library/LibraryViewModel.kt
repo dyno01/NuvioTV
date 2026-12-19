@@ -179,6 +179,7 @@ class LibraryViewModel @Inject constructor(
 
     private val _launcherBusy = MutableStateFlow(false)
     val launcherBusy = _launcherBusy.asStateFlow()
+    val activeProfileId = profileManager.activeProfileId
     val launcherSupported: Boolean
         get() = com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.isSupported(context)
 
