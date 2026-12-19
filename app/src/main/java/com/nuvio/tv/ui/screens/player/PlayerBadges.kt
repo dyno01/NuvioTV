@@ -1,5 +1,8 @@
 package com.nuvio.tv.ui.screens.player
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,7 +37,13 @@ internal fun rememberPlayerBadges(viewModel: PlayerViewModel, uiState: PlayerUiS
             streamFilename = viewModel.playerStreamFilename()
         }
     }
-    if (filters.isEmpty()) return emptyList()
+    val sourceBadge = remember(uiState.currentStreamAddonName) {
+        uiState.currentStreamAddonName?.trim()?.takeIf { it.isNotBlank() }?.let {
+            StreamBadge(name = it, tagStyle = StreamBadge.STYLE_LABEL)
+        }
+    }
+    // The actual source is always visible in player controls, independently of optional quality filters.
+    if (filters.isEmpty()) return listOfNotNull(sourceBadge)
     val language = selectedAudio?.language
     val text = playbackMatchText(mediaInfo, listOfNotNull(language, language?.let(::languageCodeToName)))
     // Keep candidates separate so regex lookaheads in one don't bleed into another.
@@ -46,8 +55,8 @@ internal fun rememberPlayerBadges(viewModel: PlayerViewModel, uiState: PlayerUiS
     // Refine decoder text with details the decoder can't report (Atmos in MKV, DTS-HD MA vs HRA,
     // HDR10+) before group exclusion runs, so those badges aren't lost.
     val playbackCandidate = refinePlaybackText(text, metaCandidates).takeIf { it.isNotBlank() }
-    return remember(playbackCandidate, metaCandidates, filters) {
-        StreamBadgeMatcher.matchedPlayerBadges(playbackCandidate, metaCandidates, filters)
+    return remember(sourceBadge, playbackCandidate, metaCandidates, filters) {
+        listOfNotNull(sourceBadge) + StreamBadgeMatcher.matchedPlayerBadges(playbackCandidate, metaCandidates, filters)
             .filter { it.imageURL.isNotBlank() }
     }
 }
@@ -58,7 +67,12 @@ internal fun PlayerBadges(
     modifier: Modifier = Modifier
 ) {
     Layout(
-        content = { badges.forEach { StreamImportedBadgeChip(badge = it) } },
+        content = {
+            badges.forEach {
+                if (it.tagStyle == StreamBadge.STYLE_LABEL && it.imageURL.isBlank()) LumoraSourceBadge(it.name)
+                else StreamImportedBadgeChip(badge = it)
+            }
+        },
         modifier = modifier
     ) { measurables, constraints ->
         val gap = 4.dp.roundToPx()
@@ -79,6 +93,30 @@ internal fun PlayerBadges(
                 placeable.placeRelative(x, (height - placeable.height) / 2)
                 x += placeable.width + gap
             }
+        }
+    }
+}
+
+/** The currently selected addon, separate from user-imported quality badges. */
+@Composable
+internal fun LumoraSourceBadge(addon: String, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.layout.Row(
+        modifier = modifier,
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+    ) {
+        androidx.compose.foundation.layout.Box(
+            modifier = Modifier
+                .background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.12f), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                .border(1.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.2f), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 5.dp)
+        ) {
+            androidx.tv.material3.Text(
+                text = "Source  ·  " + addon.trim().replace(Regex("\\s+"), " ").take(80),
+                style = androidx.tv.material3.MaterialTheme.typography.labelMedium,
+                color = androidx.compose.ui.graphics.Color.White,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
         }
     }
 }

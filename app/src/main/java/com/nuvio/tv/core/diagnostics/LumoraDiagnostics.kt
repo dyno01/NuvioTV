@@ -16,14 +16,17 @@ import javax.net.ssl.HttpsURLConnection
 object LumoraDiagnostics {
     private const val LIMIT = 200
     private val allowed = setOf("launcher_search_request", "launcher_saved_result", "launcher_art_cached", "launcher_publish_ok", "launcher_sync_failed", "playback_failure",
-        "fallback_started", "voice_request", "diagnostics_enabled")
+        "fallback_started", "voice_request", "diagnostics_enabled", "live_failover_switched")
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("lumora_diagnostics", Context.MODE_PRIVATE)
     fun enabled(context: Context) = prefs(context).getBoolean("enabled", false)
     @Synchronized fun setEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean("enabled", enabled).apply()
         if (enabled) record(context, "diagnostics_enabled") else clear(context)
     }
-    @Synchronized fun clear(context: Context) { prefs(context).edit().remove("events").apply() }
+    @Synchronized fun clear(context: Context) {
+        prefs(context).edit().remove("events").apply()
+        LumoraLiveDiagnostics.clear(context)
+    }
     @Synchronized fun record(context: Context, event: String, count: Int? = null) {
         if (event !in allowed || !enabled(context)) return
         val p = prefs(context)
@@ -35,13 +38,14 @@ object LumoraDiagnostics {
         p.edit().putString("events", next.toString()).apply()
     }
     fun report(context: Context): String = JSONObject()
-        .put("schema", 1).put("package", context.packageName)
+        .put("schema", 2).put("package", context.packageName)
         .put("version", BuildConfig.VERSION_NAME).put("version_code", BuildConfig.VERSION_CODE)
         .put("process_pss_kb", android.os.Debug.getPss())
         .put("java_heap_used_bytes", Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory())
         .put("native_heap_allocated_bytes", android.os.Debug.getNativeHeapAllocatedSize())
         .put("android_sdk", Build.VERSION.SDK_INT).put("supported_abis", JSONArray(Build.SUPPORTED_ABIS.toList()))
         .put("events", runCatching { JSONArray(prefs(context).getString("events", "[]")) }.getOrDefault(JSONArray()))
+        .put("live", LumoraLiveDiagnostics.report(context))
         .toString(2)
 
     suspend fun export(context: Context): String = withContext(Dispatchers.IO) {

@@ -18,7 +18,7 @@ class LumoraLiveHealth(context: Context, profile: Int) {
     @Synchronized fun failure(key: String) {
         val count = (failures(key) + 1).coerceAtMost(8)
         val now = System.currentTimeMillis()
-        val editor = prefs.edit().putString(key, JSONObject().put("failures", count)
+        val editor = prefs.edit().putString(key, entry(key).put("failures", count)
             .put("recorded", now).put("until", now + LiveBufferWindow.cooldownMs(count)).toString())
         if (prefs.all.size >= 256) prefs.all.keys.sortedBy { entry(it).optLong("recorded") }
             .take((prefs.all.size - 254).coerceAtLeast(1)).filterNot { it == key }.forEach { editor.remove(it) }
@@ -34,8 +34,27 @@ class LumoraLiveHealth(context: Context, profile: Int) {
     }
     @Synchronized fun healthy(key: String) {
         val count = failures(key)
-        prefs.edit().putString(key, JSONObject().put("failures", (count - 1).coerceAtLeast(0))
+        prefs.edit().putString(key, entry(key).put("failures", (count - 1).coerceAtLeast(0))
             .put("recorded", System.currentTimeMillis()).put("until", 0).toString()).apply()
+    }
+    /** Startup and rebuffer observations are cheap, no active probes or extra connections. */
+    @Synchronized fun measurement(key: String, startupMs: Long? = null, bufferMs: Long? = null) {
+        observed(key)
+        val data = entry(key)
+        startupMs?.let {
+            val sample = it.coerceIn(0, 60_000)
+            val previous = data.optLong("startup_ms", sample)
+            data.put("startup_ms", (previous * 3 + sample) / 4)
+        }
+        bufferMs?.let {
+            val sample = it.coerceIn(0, 60_000)
+            val previous = data.optLong("buffer_ms", 0)
+            data.put("buffer_ms", (previous * 3 + sample) / 4)
+        }
+        prefs.edit().putString(key, data.put("recorded", System.currentTimeMillis()).toString()).apply()
+    }
+    fun playbackCost(key: String): Long = entry(key).let {
+        it.optLong("startup_ms", 6_000L) + it.optLong("buffer_ms", 0L) * 3
     }
     fun summary(): Pair<Int, Int> = prefs.all.keys.let { keys -> keys.size to keys.count { hidden(it) } }
     fun available(channel: String, streams: List<Stream>): List<Stream> =

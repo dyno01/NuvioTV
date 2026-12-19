@@ -774,7 +774,12 @@ class StreamRepositoryImpl @Inject constructor(
         val encodedType = encodePathSegment(type)
         val encodedVideoId = encodePathSegment(videoId)
         val streamUrl = "$basePath/stream/$encodedType/$encodedVideoId.json$baseQuery"
-        Log.d(TAG, "Fetching streams type=$type videoId=$videoId url=$streamUrl")
+        Log.d(TAG, "Fetching streams type=$type")
+        val startedAt = System.nanoTime() / 1_000_000L
+        fun record(streams: List<Stream>?, code: Int? = null) =
+            com.nuvio.tv.core.diagnostics.LumoraLiveDiagnostics.streams(
+                context, addon, type, videoId, System.nanoTime() / 1_000_000L - startedAt, streams, code
+            )
 
         // Display info comes from the installed addon the caller already holds. Calling
         // addonRepository.fetchAddon() here caused an unconditional manifest GET ahead of every
@@ -783,19 +788,27 @@ class StreamRepositoryImpl @Inject constructor(
         val addonName = addon.displayName
         val addonLogo = addon.logo
 
-        return when (val result = safeApiCall(context) { api.getStreams(streamUrl) }) {
+        val response = try {
+            safeApiCall(context) { api.getStreams(streamUrl) }
+        } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+            record(null)
+            throw timeout
+        }
+        return when (val result = response) {
             is NetworkResult.Success -> {
                 val streams = result.data.streams?.map { 
                     it.toDomain(addonName, addonLogo) 
                 } ?: emptyList()
-                Log.d(TAG, "Streams success addon=$addonName count=${streams.size} url=$streamUrl")
+                Log.d(TAG, "Streams success count=${streams.size}")
+                record(streams)
                 NetworkResult.Success(streams)
             }
             is NetworkResult.Error -> {
                 Log.w(
                     TAG,
-                    "Streams failed addon=$addonName code=${result.code} message=${result.message} url=$streamUrl"
+                    "Streams failed code=${result.code}"
                 )
+                record(null, result.code)
                 result
             }
             NetworkResult.Loading -> NetworkResult.Loading
@@ -844,23 +857,38 @@ class StreamRepositoryImpl @Inject constructor(
         val encodedType = encodePathSegment(type)
         val encodedMetaId = encodePathSegment(metaId)
         val metaUrl = "$basePath/meta/$encodedType/$encodedMetaId.json$baseQuery"
-        Log.d(TAG, "Fetching inline streams via meta type=$type metaId=$metaId videoId=$videoId url=$metaUrl")
+        Log.d(TAG, "Fetching inline streams via meta type=$type")
+        val startedAt = System.nanoTime() / 1_000_000L
+        fun record(streams: List<Stream>?, code: Int? = null) =
+            com.nuvio.tv.core.diagnostics.LumoraLiveDiagnostics.streams(
+                context, addon, type, videoId, System.nanoTime() / 1_000_000L - startedAt, streams, code, route = "inline_meta"
+            )
         return try {
             when (val result = safeApiCall(context) { api.getMeta(metaUrl) }) {
                 is NetworkResult.Success -> {
-                    val metaDto = result.data.meta ?: return emptyList()
+                    val metaDto = result.data.meta ?: run {
+                        record(emptyList())
+                        return emptyList()
+                    }
                     val matchingVideo = metaDto.videos?.firstOrNull { it.id == videoId }
                     val streams = matchingVideo?.streams
                         ?.mapNotNull { it.toDomain(addon.displayName, addon.logo) }
                         ?: emptyList()
-                    Log.d(TAG, "Inline streams from meta: addon=${addon.displayName} videoId=$videoId found=${streams.size}")
+                    Log.d(TAG, "Inline streams from meta: found=${streams.size}")
+                    record(streams)
                     streams
                 }
-                else -> emptyList()
+                is NetworkResult.Error -> {
+                    record(null, result.code)
+                    emptyList()
+                }
+                NetworkResult.Loading -> emptyList()
             }
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.TimeoutCancellationException) record(null)
             if (e is CancellationException) throw e
-            Log.w(TAG, "Failed to fetch inline streams from meta for ${addon.displayName}: ${e.message}")
+            record(null)
+            Log.w(TAG, "Failed to fetch inline streams from meta")
             emptyList()
         }
     }

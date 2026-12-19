@@ -435,6 +435,10 @@ fun AdvancedSettingsContent(
             }
         }
 
+        item(key = "lumora_live_diagnostics") {
+            SettingsGroupCard(modifier = Modifier.fillMaxWidth()) { LumoraDiagnosticsPanel() }
+        }
+
         item(key = "experience_mode_settings") {
             SettingsGroupCard(
                 modifier = Modifier.fillMaxWidth(),

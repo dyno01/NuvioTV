@@ -153,6 +153,7 @@ class AddonRepositoryImpl(
                 _installedAddons.value = emission.addons
                 if (emission.markLoaded) {
                     _installedAddonsLoaded.value = true
+                    com.nuvio.tv.core.diagnostics.LumoraLiveDiagnostics.manifests(context, emission.addons)
                 }
             }
         }
@@ -332,7 +333,12 @@ class AddonRepositoryImpl(
             }.flowOn(dispatcher)
         }
 
-    override fun getInstalledAddons(): Flow<List<Addon>> = installedAddonsFlow
+    override fun getInstalledAddons(): Flow<List<Addon>> {
+        if (_installedAddonsLoaded.value) {
+            com.nuvio.tv.core.diagnostics.LumoraLiveDiagnostics.manifests(context, installedAddonsFlow.value)
+        }
+        return installedAddonsFlow
+    }
 
     override suspend fun fetchAddon(baseUrl: String): NetworkResult<Addon> {
         val cleanBaseUrl = canonicalizeUrl(baseUrl)

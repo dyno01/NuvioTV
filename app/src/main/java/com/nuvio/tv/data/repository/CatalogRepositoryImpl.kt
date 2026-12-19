@@ -319,10 +319,23 @@ class CatalogRepositoryImpl(
     ): NetworkResult<CatalogRow> {
         Log.d(
             TAG,
-            "Fetching catalog addonId=$addonId addonName=$addonName type=$type catalogId=$catalogId skip=$skip skipStep=$skipStep supportsSkip=$supportsSkip url=$url"
+            "Fetching catalog type=$type skip=$skip supportsSkip=$supportsSkip"
         )
 
-        return when (val result = safeApiCall(context) { api.getCatalog(url) }) {
+        val startedAt = elapsedRealtimeMs()
+        fun record(result: List<com.nuvio.tv.domain.model.MetaPreview>?, code: Int? = null, hasMore: Boolean = false) {
+            com.nuvio.tv.core.diagnostics.LumoraLiveDiagnostics.catalog(
+                context, addonBaseUrl, addonName, catalogId, catalogName, type, skip,
+                extraArgs.toSortedMap().toString(), elapsedRealtimeMs() - startedAt, result, code, hasMore
+            )
+        }
+        val response = try {
+            safeApiCall(context) { api.getCatalog(url) }
+        } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+            record(null)
+            throw timeout
+        }
+        return when (val result = response) {
             is NetworkResult.Success -> {
                 val rawItemCount = result.data.metas.size
                 val posterPattern = layoutPreferenceDataStore.customPosterUrlPattern
@@ -357,12 +370,14 @@ class CatalogRepositoryImpl(
                     nextSkip = if (supportsSkip && rawItemCount > 0) skip + rawItemCount else skip,
                     extraArgs = extraArgs
                 )
+                record(items, hasMore = catalogRow.hasMore)
                 NetworkResult.Success(catalogRow)
             }
             is NetworkResult.Error -> {
+                record(null, result.code)
                 Log.w(
                     TAG,
-                    "Catalog fetch failed addonId=$addonId type=$type catalogId=$catalogId code=${result.code} message=${result.message} url=$url"
+                    "Catalog fetch failed type=$type code=${result.code}"
                 )
                 result
             }

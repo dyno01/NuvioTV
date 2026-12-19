@@ -551,7 +551,7 @@ private fun DebugSignInCard(
 
 
 @Composable
-private fun LumoraDiagnosticsPanel() {
+internal fun LumoraDiagnosticsPanel(survey: LumoraCatalogSurveyViewModel = hiltViewModel()) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val diagnostics = com.nuvio.tv.core.diagnostics.LumoraDiagnostics
@@ -561,11 +561,27 @@ private fun LumoraDiagnosticsPanel() {
     var busy by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Lumora diagnostics", style = MaterialTheme.typography.titleMedium)
-        DebugToggleCard("Collect diagnostics", "Stores up to 200 technical events locally; no account or stream data.", enabled) {
+        DebugToggleCard("Collect diagnostics", "Records bounded local addon catalogs, channel names, anonymized servers, startup times, buffering and failover. No raw URLs or account credentials. Export only when you choose.", enabled) {
             diagnostics.setEnabled(context, it)
             enabled = it
         }
         if (enabled) {
+            androidx.tv.material3.Button(onClick = {
+                busy = true
+                status = "Scanning first pages and a sample of server lists…"
+                scope.launch {
+                    try {
+                        status = survey.scan()
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        status = "Catalog scan failed; export the collected results."
+                    } finally {
+                        busy = false
+                    }
+                }
+            }, enabled = !busy) { Text("Scan live addon catalogs") }
+            Text("Checks enabled live catalogs and representative stream lists. Does not open video streams.", style = MaterialTheme.typography.bodySmall)
             androidx.tv.material3.Button(onClick = {
                 busy = true
                 scope.launch {
