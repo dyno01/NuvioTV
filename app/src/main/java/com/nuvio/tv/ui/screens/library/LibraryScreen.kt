@@ -148,7 +148,6 @@ fun LibraryScreen(
     serversViewModel: LibraryServersViewModel = hiltViewModel(),
     showBuiltInHeader: Boolean = true,
     onNavigateToDetail: (String, String, String?) -> Unit,
-    onPlayChannel: (String, String, String?) -> Unit = onNavigateToDetail,
     onNavigateToCatalogSeeAll: (String, String, String) -> Unit = { _, _, _ -> },
     onCloudPlaybackResolved: (CloudLibraryPlaybackInfo) -> Unit = {}
 ) {
@@ -176,6 +175,11 @@ fun LibraryScreen(
     val layoutContext = LocalContext.current
     val layoutPrefs = remember(layoutContext) { layoutContext.getSharedPreferences("lumora_library_layout", android.content.Context.MODE_PRIVATE) }
     var listLayout by rememberSaveable { mutableStateOf(layoutPrefs.getBoolean("list", false)) }
+    var showFavouriteShelves by rememberSaveable { mutableStateOf(layoutPrefs.getBoolean("show_favourite_shelves", true)) }
+    fun setFavouriteShelvesVisible(visible: Boolean) {
+        showFavouriteShelves = visible
+        layoutPrefs.edit().putBoolean("show_favourite_shelves", visible).apply()
+    }
     val shelfPrefs = remember(layoutContext, shelfProfileId) {
         layoutContext.getSharedPreferences("lumora_shelves_$shelfProfileId", android.content.Context.MODE_PRIVATE)
     }
@@ -194,8 +198,9 @@ fun LibraryScreen(
         }
     }
     val favouriteKeys = remember(favouriteChannels) { favouriteChannels.map { it.shelfKey() }.toSet() }
-    val regularVisibleItems = remember(uiState.visibleItems, favouriteKeys) {
-        if (favouriteKeys.isEmpty()) uiState.visibleItems else uiState.visibleItems.filterNot { it.shelfKey() in favouriteKeys }
+    val regularVisibleItems = remember(uiState.visibleItems, favouriteKeys, showFavouriteShelves) {
+        if (!showFavouriteShelves || favouriteKeys.isEmpty()) uiState.visibleItems
+        else uiState.visibleItems.filterNot { it.shelfKey() in favouriteKeys }
     }
     val shelfCandidates = remember(uiState.allItems) {
         uiState.allItems.filterNot { it.type.equals("channel", true) }
@@ -372,7 +377,7 @@ fun LibraryScreen(
                     posterFocusRequesters[lastKey]
                 } else {
                     posterFocusRequesters[firstVisibleCardKey]
-                }) ?: FocusRequester()
+                }) ?: FocusRequester.Default
             }
             .onPreviewKeyEvent { event ->
                 val native = event.nativeKeyEvent
@@ -476,15 +481,19 @@ fun LibraryScreen(
         if (viewMode == LibraryViewMode.Saved) {
             // Always show the shelf entry point; addons sometimes label live channels as "tv".
             item(key = "lumora_favourite_shelves", span = { GridItemSpan(maxLineSpan) }) {
-                LumoraFavouriteShelves(
+                if (showFavouriteShelves) LumoraFavouriteShelves(
                     channels = favouriteChannels,
                     candidateItems = shelfCandidates,
                     manuallyAdded = manuallyAdded,
                     onToggleMembership = { onToggleChannelMembership(it) },
                     profileId = shelfProfileId,
-                    onPlay = { onPlayChannel(it.id, it.type, it.addonBaseUrl) },
-                    onOptions = { viewModel.posterOptions.show(it.toMetaPreview(), it.addonBaseUrl) }
-                )
+                    onPlay = {
+                        com.nuvio.tv.core.diagnostics.LumoraDiagnostics.record(activityContext, "library_shelf_open_detail")
+                        onNavigateToDetail(it.id, it.type, it.addonBaseUrl)
+                    },
+                    onOptions = { viewModel.posterOptions.show(it.toMetaPreview(), it.addonBaseUrl) },
+                    onClassicView = { setFavouriteShelvesVisible(false) }
+                ) else Button(onClick = { setFavouriteShelvesVisible(true) }) { Text("Show favourite shelves") }
             }
 
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -502,7 +511,8 @@ fun LibraryScreen(
                     selectedYear = uiState.selectedYear,
                     selectedWatchedFilter = uiState.selectedWatchedFilter,
                     primaryFocusRequester = selectorFocusRequester,
-                    upFocusRequester = primaryFocusRequester,
+                    // Do not jump over the shelf rows on DPAD_UP.
+                    upFocusRequester = null,
                     expandedPicker = expandedPicker,
                     onExpandedChange = { picker, shouldExpand ->
                         expandedPicker = if (shouldExpand) picker else null
@@ -1283,7 +1293,7 @@ private fun LibrarySelectorsRow(
     selectedYear: String?,
     selectedWatchedFilter: LibraryWatchedFilter,
     primaryFocusRequester: FocusRequester,
-    upFocusRequester: FocusRequester,
+    upFocusRequester: FocusRequester?,
     expandedPicker: String?,
     onExpandedChange: (String, Boolean) -> Unit,
     onSelectList: (String) -> Unit,

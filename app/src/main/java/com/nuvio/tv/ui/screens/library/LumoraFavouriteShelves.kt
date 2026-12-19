@@ -1,11 +1,14 @@
 package com.nuvio.tv.ui.screens.library
 
 import android.content.Context
+import android.view.KeyEvent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
@@ -14,6 +17,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import com.nuvio.tv.ui.components.NuvioDialog
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -47,7 +59,8 @@ internal fun LumoraFavouriteShelves(
     onToggleMembership: (LibraryEntry) -> Unit,
     profileId: Int,
     onPlay: (LibraryEntry) -> Unit,
-    onOptions: (LibraryEntry) -> Unit
+    onOptions: (LibraryEntry) -> Unit,
+    onClassicView: () -> Unit
 ) {
     val context = LocalContext.current
     val prefs = remember(context, profileId) { context.getSharedPreferences("lumora_shelves_$profileId", Context.MODE_PRIVATE) }
@@ -61,6 +74,27 @@ internal fun LumoraFavouriteShelves(
     var adding by rememberSaveable(profileId) { mutableStateOf(false) }
     var picked by rememberSaveable(profileId) { mutableStateOf<String?>(null) }
     var focused by remember(profileId) { mutableStateOf<String?>(null) }
+    var renameIndex by remember { mutableStateOf<Int?>(null) }
+    val reorderRequester = remember { FocusRequester() }
+    val rowRequesters = remember { List(2) { FocusRequester() } }
+    var restoreEditFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(restoreEditFocus) {
+        if (restoreEditFocus) {
+            withFrameNanos { }
+            runCatching { reorderRequester.requestFocus() }
+            restoreEditFocus = false
+        }
+    }
+    val leaveEdit = {
+        editing = false
+        adding = false
+        picked = null
+        renameIndex = null
+    }
+    BackHandler(enabled = editing && picked == null && renameIndex == null) {
+        leaveEdit()
+        restoreEditFocus = true
+    }
     fun persist(newOrder: FavouriteShelfOrder) {
         // Retain temporarily unavailable entries, e.g. while a tracking library reloads.
         val preserved = newOrder.preserveUnavailable(stored, byKey.keys)
@@ -78,16 +112,20 @@ internal fun LumoraFavouriteShelves(
     }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Favourite channels", style = MaterialTheme.typography.headlineSmall)
+            Text("Favourite channels", style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!editing && channels.isNotEmpty()) Button(onClick = {
                     gridMode = !gridMode
                     prefs.edit().putBoolean("grid_mode", gridMode).apply()
                 }) { Text(if (gridMode) "Shelves" else "Grid view") }
-                Button(onClick = {
-                    editing = !editing
-                    adding = editing && channels.isEmpty()
-                    picked = null
+                if (!editing) Button(onClick = onClassicView) { Text("Classic view") }
+                Button(modifier = Modifier.focusRequester(reorderRequester), onClick = {
+                    if (editing) leaveEdit() else {
+                        editing = true
+                        adding = channels.isEmpty()
+                        picked = null
+                    }
                 }) { Text(if (editing) "Done" else "Reorder") }
             }
         }
@@ -115,11 +153,10 @@ internal fun LumoraFavouriteShelves(
                     Text(featured.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.White)
                     Text("${channels.size} saved channels", style = MaterialTheme.typography.bodySmall, color = Color(0xFFC0B9CE))
                 }
-                Button(onClick = { onPlay(featured) }) { Text("Play") }
             }
         }
         if (editing) {
-            Text("Select a channel, then move it left, right, or to the other row.", style = MaterialTheme.typography.bodySmall)
+            Text("Select a channel to move it. Press Back or Done when finished.", style = MaterialTheme.typography.bodySmall)
             Button(onClick = { adding = !adding }) { Text(if (adding) "Hide saved items" else "Add or remove saved channels") }
             if (adding) {
                 Text("Select saved items that are live channels. This does not remove anything from your library.",
@@ -135,7 +172,6 @@ internal fun LumoraFavouriteShelves(
                                 channel = item, selected = included, accent = accent,
                                 onClick = {
                                     onToggleMembership(item)
-                                    picked = if (included) null else item.shelfKey()
                                 },
                                 onLongClick = {},
                                 onFocused = {},
@@ -145,40 +181,27 @@ internal fun LumoraFavouriteShelves(
                     }
                 }
             }
-            val selected = picked?.takeIf { it in byKey }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(selected?.let { byKey[it]?.name } ?: "No channel selected", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Button(enabled = selected != null, onClick = { selected?.let { persist(order.move(it, -1)) } }) { Text("←") }
-                Button(enabled = selected != null, onClick = { selected?.let { persist(order.move(it, 1)) } }) { Text("→") }
-                Button(enabled = selected != null, onClick = { selected?.let { persist(order.transfer(it)) } }) { Text("Move to other row") }
-            }
         }
         if (channels.isNotEmpty() || editing) for ((index, keys) in listOf(order.first, order.second).withIndex()) {
             val name = if (index == 0) firstName else secondName
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                if (editing) {
-                    BasicTextField(
-                        value = name,
-                        onValueChange = { value ->
-                            if (value.length <= 36) {
-                                if (index == 0) firstName = value else secondName = value
-                                prefs.edit().putString(if (index == 0) "first_name" else "second_name", value).apply()
-                            }
-                        },
-                        singleLine = true, textStyle = TextStyle(color = Color.White, fontSize = MaterialTheme.typography.titleMedium.fontSize),
-                        cursorBrush = SolidColor(accent),
-                        modifier = Modifier.weight(1f).background(Color(0xFF302A40), RoundedCornerShape(8.dp)).padding(10.dp)
-                    )
-                } else Text(name.ifBlank { if (index == 0) "Favourites" else "More favourites" }, style = MaterialTheme.typography.titleMedium)
-                Text("${keys.size}", color = Color(0xFFAAA5B6), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 12.dp))
+                // A row title is never a text-input focus target. Rename opens a
+                // separate dialog so the D-pad always leaves the row normally.
+                Text(name.ifBlank { if (index == 0) "Favourites" else "More favourites" },
+                    style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (editing) Button(onClick = { renameIndex = index }) { Text("Rename") }
+                Text("${keys.size}", color = Color(0xFFAAA5B6), style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(start = 12.dp))
             }
             if (keys.isEmpty()) {
                 Text("Move saved channels here", color = Color(0xFFAAA5B6), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 12.dp))
             } else {
-                val renderTile: @Composable (String) -> Unit = { channelKey ->
+                val renderTile: @Composable (String, Modifier) -> Unit = { channelKey, tileModifier ->
                     byKey[channelKey]?.let { channel ->
                         FavouriteChannelTile(
                             channel = channel,
+                            modifier = tileModifier,
                             selected = editing && picked == channelKey,
                             accent = accent,
                             onClick = { if (editing) picked = channelKey else onPlay(channel) },
@@ -197,20 +220,103 @@ internal fun LumoraFavouriteShelves(
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         keys.take(limit).forEach { channelKey ->
-                            key(channelKey) { renderTile(channelKey) }
+                            key(channelKey) { renderTile(channelKey, Modifier) }
                         }
                     }
                     if (keys.size > limit) {
                         Button(onClick = { limit += 24 }) { Text("Show more (${keys.size - limit})") }
                     }
                 } else {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    val rowState = rememberLazyListState()
+                    LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(vertical = 6.dp, horizontal = 3.dp)) {
-                        items(keys, key = { it }) { channelKey -> renderTile(channelKey) }
+                        items(keys, key = { it }) { channelKey ->
+                            val firstVisible = keys.getOrNull(rowState.firstVisibleItemIndex)
+                            val rowAnchor = if (channelKey == firstVisible) Modifier.focusRequester(rowRequesters[index]) else Modifier
+                            val vertical = if (editing) Modifier else Modifier.focusProperties {
+                                // A row-to-row key press must not be swallowed by the nested horizontal list.
+                                if (index == 0 && order.second.isNotEmpty()) down = rowRequesters[1]
+                                if (index == 1 && order.first.isNotEmpty()) up = rowRequesters[0]
+                            }
+                            renderTile(channelKey, rowAnchor.then(vertical))
+                        }
                     }
                 }
             }
         }
+    }
+
+    val moveKey = picked
+    if (editing && moveKey != null && byKey.containsKey(moveKey)) {
+        val row = if (moveKey in order.first) order.first else order.second
+        val position = row.indexOf(moveKey)
+        val doneFocus = remember { FocusRequester() }
+        NuvioDialog(
+            onDismiss = { picked = null },
+            title = "Move channel",
+            subtitle = byKey[moveKey]?.name
+        ) {
+            Text("Position ${position + 1} of ${row.size} · ${if (moveKey in order.first) firstName else secondName}",
+                style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(enabled = position > 0, onClick = { persist(order.move(moveKey, -1)) }) { Text("Move left") }
+                Button(enabled = position >= 0 && position < row.lastIndex, onClick = { persist(order.move(moveKey, 1)) }) { Text("Move right") }
+            }
+            Button(onClick = {
+                persist(order.transfer(moveKey))
+                // Close after transfer: the previous row may no longer contain the tile.
+                picked = null
+                restoreEditFocus = true
+            }) { Text("Move to other row") }
+            Button(modifier = Modifier.focusRequester(doneFocus), onClick = { picked = null }) { Text("Done") }
+            LaunchedEffect(Unit) { doneFocus.requestFocus() }
+        }
+    }
+    renameIndex?.let { index ->
+        ShelfRenameDialog(
+            initial = if (index == 0) firstName else secondName,
+            onDismiss = { renameIndex = null },
+            onSave = { value ->
+                if (index == 0) firstName = value else secondName = value
+                prefs.edit().putString(if (index == 0) "first_name" else "second_name", value).apply()
+                renameIndex = null
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun ShelfRenameDialog(initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var name by remember(initial) { mutableStateOf(initial) }
+    val saveFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    NuvioDialog(onDismiss = onDismiss, title = "Rename row") {
+        BasicTextField(
+            value = name,
+            onValueChange = { if (it.length <= 36) name = it },
+            singleLine = true,
+            textStyle = TextStyle(color = Color.White, fontSize = MaterialTheme.typography.titleMedium.fontSize),
+            cursorBrush = SolidColor(NuvioTheme.colors.FocusRing),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { keyboard?.hide(); saveFocus.requestFocus() }),
+            modifier = Modifier.fillMaxWidth()
+                .background(Color(0xFF302A40), RoundedCornerShape(8.dp)).padding(12.dp)
+                .onPreviewKeyEvent { event ->
+                    val native = event.nativeKeyEvent
+                    if (native.action == KeyEvent.ACTION_DOWN &&
+                        (native.keyCode == KeyEvent.KEYCODE_DPAD_DOWN || native.keyCode == KeyEvent.KEYCODE_DPAD_UP)) {
+                        keyboard?.hide()
+                        saveFocus.requestFocus()
+                        true
+                    } else false
+                }
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(modifier = Modifier.focusRequester(saveFocus), onClick = { keyboard?.hide(); onSave(name.trim()) }) { Text("Save") }
+            Button(onClick = { keyboard?.hide(); onDismiss() }) { Text("Cancel") }
+        }
+        LaunchedEffect(Unit) { saveFocus.requestFocus() }
     }
 }
 
@@ -223,12 +329,13 @@ private fun FavouriteChannelTile(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onFocused: () -> Unit,
-    statusLabel: String? = null
+    statusLabel: String? = null,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         onClick = onClick,
         onLongClick = onLongClick,
-        modifier = Modifier.width(146.dp).onFocusChanged { if (it.isFocused) onFocused() },
+        modifier = modifier.width(146.dp).onFocusChanged { if (it.isFocused) onFocused() },
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (selected) Color(0xFF463668) else Color(0xFF211E2B),
