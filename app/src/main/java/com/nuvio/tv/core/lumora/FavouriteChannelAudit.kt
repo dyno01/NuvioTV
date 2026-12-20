@@ -14,6 +14,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -75,11 +78,22 @@ class FavouriteChannelAudit @Inject constructor(
         if (enabled.isEmpty()) return@withLock
         val routes = LumoraFavouriteRoutes(context, profile)
         val health = LumoraLiveHealth(context, profile)
-        for (entry in entries.distinctBy { Triple(it.type, it.id, it.addonBaseUrl) }) {
+        val pending = entries.distinctBy { Triple(it.type, it.id, it.addonBaseUrl) }
+            .filter { routes.needsAudit(it, enabled) }
+            .sortedByDescending { routes.needsReplacement(it, installed) }
+        for (batch in pending.chunked(3)) {
             if (!canContinue()) return@withLock
-            if (!routes.needsAudit(entry, enabled)) continue
+            coroutineScope { batch.map { entry -> async {
+                auditEntry(entry, enabled, routes, health, canContinue)
+            } }.awaitAll() }
+        }
+    }
+
+    private suspend fun auditEntry(entry: LibraryEntry, enabled: List<Addon>, routes: LumoraFavouriteRoutes,
+                                   health: LumoraLiveHealth, canContinue: () -> Boolean) {
+            if (!canContinue()) return
             val identity = LiveSourcePolicy.identity(entry.name)
-            if (identity.name.isBlank()) continue
+            if (identity.name.isBlank()) return
             val original = enabled.firstOrNull { it.baseUrl == entry.addonBaseUrl }
             val verified = routes.route(entry, enabled)
             val required = identity.quality
@@ -92,17 +106,32 @@ class FavouriteChannelAudit @Inject constructor(
             // Search each provider independently; a failed search is not proof of absence.
             for (addon in enabled.filter { it.baseUrl != original?.baseUrl && it.catalogs.any { c ->
                     c.type == ContentType.TV || c.type == ContentType.CHANNEL } }) {
-                if (!canContinue()) return@withLock
+                if (!canContinue()) return
                 val found = search(addon, identity, required)
                 candidates += found.candidates
+                if (original == null && routes.route(entry, enabled) == null) {
+                    found.candidates.firstOrNull { LiveSourcePolicy.sameChannel(identity,
+                        LiveSourcePolicy.Identity(identity.name, it.declared)) }?.let {
+                        routes.rememberMapping(entry, it.id, it.type, it.addon, it.declared)
+                    }
+                }
                 complete = complete && found.complete
                 delay(250)
+            }
+            // Disabled or missing providers cannot be played. Promote an exact catalogue
+            // match immediately without waiting for slow stream probes.
+            if (original == null && verified == null) {
+                candidates.firstOrNull { LiveSourcePolicy.sameChannel(identity,
+                    LiveSourcePolicy.Identity(identity.name, it.declared)) }?.let {
+                    routes.rememberMapping(entry, it.id, it.type, it.addon, it.declared)
+                }
             }
             val unique = candidates.distinctBy { Triple(it.addon.baseUrl, it.type, it.id) }
             if (unique.size > 6) complete = false
             val available = mutableListOf<Source>()
             for (candidate in unique.take(6)) {
-                if (!canContinue()) return@withLock
+                if (!canContinue()) return
+                if (original == null && available.any { it.probe == Probe.REACHABLE }) break
                 val response = withTimeoutOrNull(15_000L) {
                     streams.getStreamsFromAddon(candidate.addon, candidate.type, candidate.id)
                 } as? NetworkResult.Success
@@ -114,7 +143,7 @@ class FavouriteChannelAudit @Inject constructor(
                 val ranked = matching.sortedBy { health.playbackCost(health.key(entry.name, it)) }
                 if (ranked.size > 2) complete = false
                 for (stream in ranked.take(2)) {
-                    if (!canContinue()) return@withLock
+                    if (!canContinue()) return
                     val quality = LiveSourcePolicy.primaryStreamQuality(stream.name, stream.quality, stream.title, stream.description)
                         .takeUnless { it == LiveSourcePolicy.Quality.UNKNOWN } ?: candidate.declared
                     if (LiveSourcePolicy.replacementQuality(identity, required, quality,
@@ -138,9 +167,9 @@ class FavouriteChannelAudit @Inject constructor(
                 routes.forget(entry.id, entry.type, entry.name)
                 routes.markUnavailable(entry.name)
             }
-            if (originalReachable) routes.markAvailable(entry.name)
+            if (originalReachable || backup?.probe == Probe.REACHABLE) routes.markAvailable(entry.name)
             // Metadata advertisements on their own never clear a prior playback failure.
-            routes.audited(entry, enabled)
+            if (complete || backup != null || originalReachable) routes.audited(entry, enabled)
             LumoraLiveDiagnostics.playback(context, "favourite_audit", original?.displayName, entry.name,
                 null, null, required, count = available.size, reason = when {
                     backup != null -> "backup_advertised"
@@ -148,8 +177,7 @@ class FavouriteChannelAudit @Inject constructor(
                     available.isEmpty() -> "no_eligible_stream"
                     else -> "original_advertised"
                 })
-            delay(750)
-        }
+            delay(250)
     }
 
     private suspend fun search(addon: Addon, identity: LiveSourcePolicy.Identity,

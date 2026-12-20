@@ -24,7 +24,7 @@ internal fun PlayerRuntimeController.scheduleSourceStartupTimeout() {
     sourceStartupTimeoutJob?.cancel()
     val url = currentStreamUrl
     sourceStartupTimeoutJob = scope.launch {
-        val timeoutSeconds = if (isLumoraLiveChannel()) 9 else streamAutoPlayFallbackStartupTimeoutSeconds
+        val timeoutSeconds = if (isLumoraLiveChannel()) 15 else streamAutoPlayFallbackStartupTimeoutSeconds
         delay(timeoutSeconds * 1_000L)
         if (hasRenderedFirstFrame || currentStreamUrl != url) return@launch
         if (_uiState.value.error != null || isInBackground) return@launch

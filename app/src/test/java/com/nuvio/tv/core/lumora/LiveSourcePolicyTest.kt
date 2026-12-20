@@ -179,6 +179,13 @@ class LiveSourcePolicyTest {
         assertEquals(64, LiveReservePolicy.config(false, 200).targetMb)
     }
 
+    @Test fun `live offset adapts to rolling manifest history`() {
+        assertEquals(12_000L, LiveReservePolicy.safeOffset(0, 60_000))
+        assertEquals(9_000L, LiveReservePolicy.safeOffset(18_000, 60_000))
+        assertEquals(30_000L, LiveReservePolicy.safeOffset(60_000, 90_000))
+        assertEquals(60_000L, LiveReservePolicy.safeOffset(120_000, 60_000))
+    }
+
     @Test fun `PenguPlay Marathi prefix matches only the correct Marathi stations and variants`() {
         assertEquals(LiveSourcePolicy.identity("ABP Majha"), LiveSourcePolicy.identity("📺 MARATHI: ABP MAJHA"))
         assertEquals(LiveSourcePolicy.identity("Zee Talkies HD"), LiveSourcePolicy.identity("📺 MARATHI ┃ ZEE TALKIES HD"))

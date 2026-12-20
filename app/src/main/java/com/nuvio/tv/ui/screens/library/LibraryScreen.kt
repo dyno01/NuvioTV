@@ -210,7 +210,7 @@ fun LibraryScreen(
         }.distinctBy { it.shelfKey() }
     }
     val unavailableKeys = remember(favouriteChannels, liveRevision, installedAddons) {
-        favouriteChannels.filter { routes.unavailable(it) && routes.route(it, installedAddons) == null }
+        favouriteChannels.filter { routes.unavailable(it) || routes.needsReplacement(it, installedAddons) }
             .map { it.shelfKey() }.toSet()
     }
     val providerLabels = remember(favouriteChannels, installedAddons, liveRevision) {

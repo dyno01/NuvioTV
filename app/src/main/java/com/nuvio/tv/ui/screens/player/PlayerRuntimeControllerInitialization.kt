@@ -656,8 +656,7 @@ internal fun PlayerRuntimeController.initializePlayer(
             mediaSourceFactory.bufferBudgetManaged = playerSettings.bufferBudgetManaged
             mediaSourceFactory.vodCacheEnabled = !resilientLive && playerSettings.vodCacheEnabled
             mediaSourceFactory.liveResilienceEnabled = resilientLive
-            mediaSourceFactory.liveTargetOffsetMs = com.nuvio.tv.core.lumora.LiveReservePolicy.config(
-                MemoryBudget.isLowRamTier, MemoryBudget.budgetMb).targetOffsetMs
+            mediaSourceFactory.liveTargetOffsetMs = com.nuvio.tv.core.lumora.LiveReservePolicy.INITIAL_OFFSET_MS
             mediaSourceFactory.vodCacheSizeMode = playerSettings.vodCacheSizeMode
             mediaSourceFactory.vodCacheSizeMb = playerSettings.vodCacheSizeMb
             mediaSourceFactory.nativeEngineEnabled = playerSettings.nuvioPerformanceModeEnabled
@@ -1246,6 +1245,10 @@ internal fun PlayerRuntimeController.initializePlayer(
                 prepare()
 
                 addListener(object : Player.Listener {
+                    private var liveWindowConfigured = false
+                    private var liveResyncs = 0
+                    private var lastLiveResyncMs = 0L
+
                     override fun onEvents(player: Player, events: Player.Events) {
                         if (player !== _exoPlayer || isReleasingPlayer) return
                         if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED)) {
@@ -1282,6 +1285,22 @@ internal fun PlayerRuntimeController.initializePlayer(
                     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                         if (isReleasingPlayer) return
                         if (isCurrentMediaItemLive && contentType.equals("tv", true)) lumoraLiveSession.confirmedLive = true
+                        if (resilientLive && isCurrentMediaItemLive && !liveWindowConfigured &&
+                            !hasRenderedFirstFrame && currentMediaItemIndex in 0 until timeline.windowCount) {
+                            val window = timeline.getWindow(currentMediaItemIndex, Timeline.Window())
+                            val windowMs = window.durationMs
+                            if (windowMs > 0L && window.isSeekable) {
+                                liveWindowConfigured = true
+                                val config = com.nuvio.tv.core.lumora.LiveReservePolicy.config(
+                                    MemoryBudget.isLowRamTier, MemoryBudget.budgetMb)
+                                val offset = com.nuvio.tv.core.lumora.LiveReservePolicy.safeOffset(windowMs, config.targetOffsetMs)
+                                liveDiagnostic("live_window_reserve", durationMs = windowMs, count = (offset / 1000).toInt())
+                                // Only increase delay when the rolling window can actually retain it.
+                                if (kotlin.math.abs(offset - com.nuvio.tv.core.lumora.LiveReservePolicy.INITIAL_OFFSET_MS) > 2_000L) {
+                                    seekTo((windowMs - offset).coerceAtLeast(0L))
+                                }
+                            }
+                        }
                         if (pendingResumeProgress?.isPercentOnlyResume() == true && duration > 0L) {
                             tryApplyPendingResumeProgress(this@apply)
                         }
@@ -1627,6 +1646,29 @@ internal fun PlayerRuntimeController.initializePlayer(
                         if (isLumoraLiveChannel()) {
                             liveDiagnostic("live_player_error", count = error.errorCode,
                                 reason = error.errorCodeName)
+                            if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW &&
+                                !userPausedManually && !isInBackground && !isReleasingPlayer &&
+                                sourceFallbackJob?.isActive != true) {
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                if (now - lastLiveResyncMs > 60_000L) liveResyncs = 0
+                                if (liveResyncs < 2) {
+                                    liveResyncs++
+                                    lastLiveResyncMs = now
+                                    liveWindowConfigured = true
+                                    liveDiagnostic("live_window_resync", count = liveResyncs)
+                                    val liveTimeline = currentTimeline
+                                    val liveWindow = if (currentMediaItemIndex in 0 until liveTimeline.windowCount)
+                                        liveTimeline.getWindow(currentMediaItemIndex, Timeline.Window()) else null
+                                    val windowMs = liveWindow?.durationMs ?: 0L
+                                    if (windowMs > 0L && liveWindow?.isSeekable == true) {
+                                        seekTo(windowMs - com.nuvio.tv.core.lumora.LiveReservePolicy.safeOffset(
+                                            windowMs, com.nuvio.tv.core.lumora.LiveReservePolicy.INITIAL_OFFSET_MS))
+                                    } else seekToDefaultPosition()
+                                    prepare()
+                                    playWhenReady = true
+                                    return
+                                }
+                            }
                             if ((error.errorCode in 2000..2999 ||
                                     error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) &&
                                 tryLumoraLiveFailover(detailedError)) return

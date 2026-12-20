@@ -215,17 +215,9 @@ class LibraryViewModel @Inject constructor(
         val addons = kotlinx.coroutines.withTimeoutOrNull(1_500L) { addonRepository.getInstalledAddons().first() }
             ?: return original
         val route = com.nuvio.tv.data.local.LumoraFavouriteRoutes(context, activeProfileId.value).route(item, addons) ?: return original
-        val (id, type, baseUrl, quality) = route
-        // A stream endpoint can remain valid even when its metadata entry disappears.
-        // Preserve the normal details route and fall back to the original saved item.
-        val meta = metaRepository.getCachedMeta(type, id) ?: kotlinx.coroutines.withTimeoutOrNull(2_000L) {
-            (metaRepository.getMeta(baseUrl, type, id).first { it !is com.nuvio.tv.core.network.NetworkResult.Loading }
-                as? com.nuvio.tv.core.network.NetworkResult.Success)?.data
-        }
-        val originalIdentity = com.nuvio.tv.core.lumora.LiveSourcePolicy.identity(item.name)
-        if (meta == null || !com.nuvio.tv.core.lumora.LiveSourcePolicy.sameChannelForPlayback(
-                originalIdentity, com.nuvio.tv.core.lumora.LiveSourcePolicy.identity(meta.name), quality)) return original
-        return Triple(id, type, baseUrl)
+        // The route was identity-matched during discovery/audit. A slow detail endpoint
+        // must not silently send the user back to the disabled original addon.
+        return Triple(route.id, route.type, route.addonBaseUrl)
     }
 
     private fun launcherOptIn() = context.getSharedPreferences("lumora_launcher_optin", Context.MODE_PRIVATE)

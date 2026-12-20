@@ -93,7 +93,7 @@ fun LibraryQuickSwitch(
                 val isTv = quickSwitchCategory(item.type) == "TV"
                 val route = if (isTv) routes.route(item, installed) else null
                 val effective = route?.let { item.copy(id = it.id, type = it.type, addonBaseUrl = it.addonBaseUrl) } ?: item
-                QuickSwitchEntry(item, effective, isTv && routes.unavailable(item) && route == null,
+                QuickSwitchEntry(item, effective, isTv && (routes.unavailable(item) || routes.needsReplacement(item, installed)),
                     installed.firstOrNull { it.baseUrl == effective.addonBaseUrl }?.displayName?.substringBefore(" · "),
                     order[key] ?: Int.MAX_VALUE)
             }

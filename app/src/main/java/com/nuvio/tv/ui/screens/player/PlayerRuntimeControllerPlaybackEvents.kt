@@ -477,7 +477,7 @@ internal fun PlayerRuntimeController.startProgressUpdates() {
                         )
                     }
                     if (isLumoraLiveChannel() && mpvEofReached && !userPausedManually && !isInBackground) {
-                        tryLumoraLiveFailover("Live source ended unexpectedly")
+                        if (!tryLumoraLiveEndRecovery()) tryLumoraLiveFailover("Live source ended unexpectedly")
                     }
                     if (naturalEnded && !wasEnded) {
                         // Short placeholders never set naturalEnded, so they cannot mark

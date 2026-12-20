@@ -121,7 +121,7 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
     }
 
     var liveResilienceEnabled: Boolean = false
-    var liveTargetOffsetMs: Long = 60_000L
+    var liveTargetOffsetMs: Long = com.nuvio.tv.core.lumora.LiveReservePolicy.INITIAL_OFFSET_MS
     var useParallelConnections: Boolean = PlayerSettings.DEFAULT_USE_PARALLEL_CONNECTIONS
     var parallelConnectionCount: Int = PlayerSettings.DEFAULT_PARALLEL_CONNECTION_COUNT
     var parallelChunkSizeKb: Int = PlayerSettings.DEFAULT_PARALLEL_CHUNK_SIZE_KB
