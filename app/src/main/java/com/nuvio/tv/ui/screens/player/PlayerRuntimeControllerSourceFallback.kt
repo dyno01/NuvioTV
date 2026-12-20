@@ -24,12 +24,12 @@ internal fun PlayerRuntimeController.scheduleSourceStartupTimeout() {
     sourceStartupTimeoutJob?.cancel()
     val url = currentStreamUrl
     sourceStartupTimeoutJob = scope.launch {
-        val timeoutSeconds = streamAutoPlayFallbackStartupTimeoutSeconds
+        val timeoutSeconds = if (isLumoraLiveChannel()) 9 else streamAutoPlayFallbackStartupTimeoutSeconds
         delay(timeoutSeconds * 1_000L)
         if (hasRenderedFirstFrame || currentStreamUrl != url) return@launch
         if (_uiState.value.error != null || isInBackground) return@launch
         // The last source allowed keeps loading, as it would without the fallback.
-        if (sourceFallbackAttempts >= streamAutoPlayFallbackMaxSources) return@launch
+        if (!isLumoraLiveChannel() && sourceFallbackAttempts >= streamAutoPlayFallbackMaxSources) return@launch
         val message = context.getString(R.string.player_error_source_startup_timeout, timeoutSeconds)
         if (tryFallbackToNextSourceAfterError(message)) {
             Log.w(PlayerRuntimeController.TAG, "Source showed no first frame in ${timeoutSeconds}s, falling back")

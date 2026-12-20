@@ -354,6 +354,16 @@ class CatalogRepositoryImpl(
                     "Catalog fetch success addonId=$addonId type=$type catalogId=$catalogId items=${items.size}"
                 )
 
+                if (com.nuvio.tv.core.lumora.LiveSourcePolicy.stationCatalog(catalogName) &&
+                    (type.equals("tv", true) || type.equals("channel", true))) {
+                    val policy = com.nuvio.tv.core.lumora.LiveSourcePolicy
+                    com.nuvio.tv.core.lumora.LiveStationIndex.record(addonBaseUrl,
+                        policy.hash("$catalogId|$skip|$extraArgs"), items.map {
+                            com.nuvio.tv.core.lumora.LiveStationIndex.Entry(it.apiType, it.id,
+                                policy.identity(it.name), policy.genericHd(it.name))
+                        })
+                }
+
                 val catalogRow = CatalogRow(
                     addonId = addonId,
                     addonName = addonName,

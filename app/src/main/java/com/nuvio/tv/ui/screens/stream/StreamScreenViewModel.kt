@@ -499,12 +499,48 @@ class StreamScreenViewModel @Inject constructor(
                 }
             }
 
+            // A verified alternate metadata ID works from the original catalog too.
+            // Refresh the replacement link instead of replaying an expired signed URL.
+            val liveName = contentName?.takeIf { it.isNotBlank() } ?: title
+            val routes = com.nuvio.tv.data.local.LumoraFavouriteRoutes(context, playbackProfileId)
+            val health = com.nuvio.tv.data.local.LumoraLiveHealth(context, playbackProfileId)
+            if (!manualSelection && !autoPlayHandledForSession && directFlowActive &&
+                (contentType.equals("tv", true) || contentType.equals("channel", true))) {
+                val addons = kotlinx.coroutines.withTimeoutOrNull(2000L) { addonRepository.getInstalledAddons().first() }.orEmpty()
+                val route = routes.route(contentId ?: videoId, contentType, liveName, addons)
+                val addon = addons.firstOrNull { it.enabled && it.baseUrl == route?.addonBaseUrl }
+                val recent = if (playerSettings.streamReuseLastLinkEnabled && addon != null)
+                    streamLinkCacheDataStore.getValid(streamCacheKey, 60_000L)?.takeIf {
+                        it.addonName == addon.displayName && !health.hidden(health.key(liveName, it.addonName, it.streamName, it.url))
+                    } else null
+                if (route != null && addon != null && recent == null) {
+                    val response = kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+                        streamRepository.getStreamsFromAddon(addon, route.type, route.id)
+                    } as? NetworkResult.Success
+                    val stream = health.available(liveName, response?.data.orEmpty())
+                        .filter { com.nuvio.tv.data.local.LumoraLiveHealth.direct(it) }
+                        .filter { stream ->
+                            val policy = com.nuvio.tv.core.lumora.LiveSourcePolicy
+                            val quality = policy.primaryStreamQuality(stream.name, stream.quality, stream.title, stream.description)
+                            quality == route.quality
+                        }.minByOrNull { health.playbackCost(health.key(liveName, it)) }
+                    if (stream != null) {
+                        autoPlayHandledForSession = true
+                        resolvedAutoPlayTarget = true
+                        updateUiStateIfChanged { it.copy(autoPlayStream = stream, showDirectAutoPlayOverlay = true) }
+                        com.nuvio.tv.core.diagnostics.LumoraLiveDiagnostics.playback(context, "verified_route_reused",
+                            addon.displayName, liveName, stream.name, stream.url, route.quality)
+                        return@launch
+                    }
+                }
+            }
             if (!autoPlayHandledForSession && playerSettings.streamReuseLastLinkEnabled) {
                 val cached = streamLinkCacheDataStore.getValid(
                     contentKey = streamCacheKey,
                     maxAgeMs = playerSettings.streamReuseLastLinkCacheHours * 60L * 60L * 1000L
                 )?.takeUnless { link ->
-                    if (!contentType.equals("channel", true)) false
+                    if (!com.nuvio.tv.core.lumora.LiveSourcePolicy.knownStation(contentType, link.addonName, liveName,
+                            season != null || episode != null) && !routes.confirmed(contentId ?: videoId, contentType, liveName)) false
                     else {
                         val health = com.nuvio.tv.data.local.LumoraLiveHealth(context, playbackProfileId)
                         com.nuvio.tv.core.lumora.LiveSourcePolicy.paidOnly(link.streamName, link.streamDescription) ||
@@ -626,7 +662,9 @@ class StreamScreenViewModel @Inject constructor(
                     preferredServerNames
                  ).map { group ->
                     val ordered = com.nuvio.tv.data.local.LumoraServerPreferences.ordered(context, playbackProfileId, group.streams)
-                    val visible = if (contentType.equals("channel", true))
+                    val visible = if (ordered.any { com.nuvio.tv.core.lumora.LiveSourcePolicy.knownStation(
+                        contentType, it.addonName, liveName, season != null || episode != null) } ||
+                        routes.confirmed(contentId ?: videoId, contentType, liveName))
                         com.nuvio.tv.data.local.LumoraLiveHealth(context, playbackProfileId).available(contentName?.takeIf { it.isNotBlank() } ?: title, ordered)
                     else ordered
                     group.copy(streams = visible)

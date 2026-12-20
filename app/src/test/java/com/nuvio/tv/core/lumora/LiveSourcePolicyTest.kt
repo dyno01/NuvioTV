@@ -156,4 +156,18 @@ class LiveSourcePolicyTest {
         assertEquals(Quality.UNKNOWN, LiveSourcePolicy.primaryStreamQuality("Auto", null, null, null))
     }
 
+    @Test fun `dead TV station is known before playback starts`() {
+        assertTrue(LiveSourcePolicy.knownStation("tv", "CNCVerse Bridge · Indian content", "Zee Talkies", false))
+        assertTrue(LiveSourcePolicy.knownStation("tv", "PenguPlay", "📺 IN: ZEE TALKIES", false))
+        assertFalse(LiveSourcePolicy.knownStation("tv", "CNCVerse Bridge · Indian content", "✅ Argentina vs Spain", false))
+        assertFalse(LiveSourcePolicy.knownStation("tv", "PenguPlay", "Episode 1", true))
+        assertFalse(LiveSourcePolicy.knownStation("tv", "Other addon", "TV series", false))
+    }
+
+    @Test fun `unknown startup resolution can choose a stream for an unlabelled station`() {
+        val original = LiveSourcePolicy.identity("Zee Talkies")
+        assertTrue(LiveSourcePolicy.compatibleQuality(original, Quality.UNKNOWN, Quality.FHD))
+        assertFalse(LiveSourcePolicy.sameChannelForPlayback(original, LiveSourcePolicy.identity("Zee Talkies HD"), Quality.UNKNOWN))
+        assertFalse(LiveSourcePolicy.compatibleQuality(LiveSourcePolicy.identity("Zee Talkies HD"), Quality.UNKNOWN, Quality.SD))
+    }
 }

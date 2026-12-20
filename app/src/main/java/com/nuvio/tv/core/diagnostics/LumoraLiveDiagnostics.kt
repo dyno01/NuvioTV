@@ -123,7 +123,7 @@ internal object LumoraLiveDiagnostics {
             val results = JSONArray()
             streams.orEmpty().take(64).forEach { stream ->
                 results.put(JSONObject().put("source_ref", LumoraDiagnosticPolicy.sourceRef(stream.url))
-                    .put("server", label(stream.name)).put("quality", LiveSourcePolicy.streamQuality(stream.quality, stream.name, stream.title, stream.description).name)
+                    .put("server", label(stream.name)).put("quality", LiveSourcePolicy.primaryStreamQuality(stream.name, stream.quality, stream.title, stream.description).name)
                     .put("paid", LumoraLiveHealth.paid(stream)).put("direct", LumoraLiveHealth.direct(stream)))
             }
             save(context, "stream_", ref("$channel|$route"), STREAM_LIMIT, JSONObject()

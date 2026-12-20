@@ -28,6 +28,24 @@ object LiveSourcePolicy {
         "sd", "576p", "540p", "480p", "360p" -> Quality.SD
         else -> Quality.UNKNOWN
     }
+    /** These addons expose station streams as "tv", not "channel". A dead
+     * playlist cannot announce isLive, so classify before opening the decoder.
+     * Exclude episode routes and the provider's replay/upcoming markers. */
+    fun knownStation(type: String?, addon: String?, title: String, episodic: Boolean): Boolean {
+        if (type.equals("channel", true)) return true
+        if (!type.equals("tv", true) || episodic) return false
+        val provider = addon.orEmpty()
+        if (!provider.startsWith("CNCVerse Bridge", true) && !provider.equals("PenguPlay", true)) return false
+        val label = title.trim()
+        return label.isNotBlank() && listOf("✅", "🎬", "🔜", "⏱", "🔴").none { label.startsWith(it) }
+    }
+
+    fun stationCatalog(name: String): Boolean {
+        val label = name.lowercase(Locale.ROOT)
+        return listOf("channels", "iptv", "jio tv").any { it in label } &&
+            listOf("highlight", "upcoming", "event").none { it in label }
+    }
+
     fun identity(title: String): Identity {
         var base = normalized(title).replaceFirst(tvIcon, "").replaceFirst(sourceGroup, "").trim()
         var variant = Quality.UNKNOWN
@@ -111,7 +129,7 @@ object LiveSourcePolicy {
         channel.quality == Quality.UNKNOWN && current != Quality.UNKNOWN && advertised == Quality.UNKNOWN
 
     fun compatibleQuality(channel: Identity, current: Quality, candidate: Quality): Boolean {
-        if (current == Quality.UNKNOWN) return candidate == Quality.UNKNOWN || (candidate == Quality.SD && channel.quality == Quality.UNKNOWN) || channel.quality == candidate ||
+        if (current == Quality.UNKNOWN) return channel.quality == Quality.UNKNOWN || channel.quality == candidate ||
             (channel.quality == Quality.HD && candidate == Quality.FHD)
         if (candidate == Quality.UNKNOWN) return false
         return candidate == current

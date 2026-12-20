@@ -29,8 +29,9 @@ class LumoraFavouriteRoutes(context: Context, profileId: Int) {
             .put("at", System.currentTimeMillis()).toString()
         prefs.edit().putString(k, value).apply()
     }
-    fun route(entry: LibraryEntry, addons: List<Addon>): Route? = runCatching {
-        val raw = prefs.getString("route_" + key(entry.id, entry.type, entry.name), null) ?: return@runCatching null
+    fun route(entry: LibraryEntry, addons: List<Addon>): Route? = route(entry.id, entry.type, entry.name, addons)
+    fun route(id: String, type: String, name: String, addons: List<Addon>): Route? = runCatching {
+        val raw = prefs.getString("route_" + key(id, type, name), null) ?: return@runCatching null
         val value = JSONObject(raw)
         if (System.currentTimeMillis() - value.getLong("at") !in 0L..(7L * 24 * 60 * 60 * 1000)) return@runCatching null
         val addon = addons.firstOrNull { it.enabled && addonRef(it) == value.getString("addon") } ?: return@runCatching null
