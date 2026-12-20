@@ -186,6 +186,17 @@ class LiveSourcePolicyTest {
         assertEquals(60_000L, LiveReservePolicy.safeOffset(120_000, 60_000))
     }
 
+    @Test fun `standby prefetch never competes with a weak or empty active buffer`() {
+        assertTrue(LiveReservePolicy.canWarmStandby(20_000, 12_000_000, 3_000_000, 1000))
+        assertFalse(LiveReservePolicy.canWarmStandby(8_000, 12_000_000, 3_000_000, 1000))
+        assertFalse(LiveReservePolicy.canWarmStandby(20_000, 4_000_000, 3_000_000, 1000))
+        assertFalse(LiveReservePolicy.canWarmStandby(20_000, 12_000_000, 3_000_000, 20_000))
+        assertTrue(LiveReservePolicy.shouldPreempt(3000, 5, true, 10_000, false))
+        assertFalse(LiveReservePolicy.shouldPreempt(3000, 2, true, 10_000, false))
+        assertFalse(LiveReservePolicy.shouldPreempt(3000, 5, true, 30_000, false))
+        assertFalse(LiveReservePolicy.shouldPreempt(3000, 5, true, 10_000, true))
+    }
+
     @Test fun `PenguPlay Marathi prefix matches only the correct Marathi stations and variants`() {
         assertEquals(LiveSourcePolicy.identity("ABP Majha"), LiveSourcePolicy.identity("📺 MARATHI: ABP MAJHA"))
         assertEquals(LiveSourcePolicy.identity("Zee Talkies HD"), LiveSourcePolicy.identity("📺 MARATHI ┃ ZEE TALKIES HD"))

@@ -931,6 +931,7 @@ class PlayerRuntimeController(
         lumoraLiveSession.discoveryJob?.cancel()
         lumoraLiveSession.auditJob?.cancel()
         lumoraLiveSession.prewarmJob?.cancel()
+        lumoraLiveSession.diskWarmJob?.cancel()
         sourceFallbackJob?.cancel()
         playerSession.close()
         stopServerPlayback()

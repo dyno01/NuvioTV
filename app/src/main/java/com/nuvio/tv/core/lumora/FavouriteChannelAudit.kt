@@ -79,7 +79,7 @@ class FavouriteChannelAudit @Inject constructor(
         val routes = LumoraFavouriteRoutes(context, profile)
         val health = LumoraLiveHealth(context, profile)
         val pending = entries.distinctBy { Triple(it.type, it.id, it.addonBaseUrl) }
-            .filter { routes.needsAudit(it, enabled) }
+            .filter { routes.needsAudit(it, enabled) || routes.needsReplacement(it, installed) }
             .sortedByDescending { routes.needsReplacement(it, installed) }
         for (batch in pending.chunked(3)) {
             if (!canContinue()) return@withLock

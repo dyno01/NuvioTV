@@ -20,6 +20,8 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.dash.DefaultDashChunkSource
+import androidx.media3.exoplayer.hls.HlsDataSourceFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ConcatenatingMediaSource2
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -121,7 +123,26 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
     }
 
     var liveResilienceEnabled: Boolean = false
+    private val liveDiskSession = LiveRollingDiskCache.newSession()
+
+    suspend fun warmLiveHls(stream: com.nuvio.tv.domain.model.Stream, maximumBitrate: Long): LiveRollingDiskCache.WarmResult? {
+        if (!stream.behaviorHints?.clearKeys.isNullOrBlank()) return null
+        val url = stream.url ?: return null
+        val request = normalizePlaybackRequest(url, sanitizeHeaders(stream.behaviorHints?.proxyHeaders?.request))
+        if (inferMimeType(request.url, stream.behaviorHints?.filename,
+                stream.behaviorHints?.proxyHeaders?.response, stream.declaredType) != MimeTypes.APPLICATION_M3U8) return null
+        if (isLoopbackUrl(request.url)) return null
+        val config = com.nuvio.tv.core.lumora.LiveReservePolicy.config(
+            com.nuvio.tv.ui.screens.settings.MemoryBudget.isLowRamTier,
+            com.nuvio.tv.ui.screens.settings.MemoryBudget.budgetMb)
+        return LiveRollingDiskCache.warmHls(context, liveDiskSession, request.url, request.headers,
+            config.targetOffsetMs, maximumBitrate)
+    }
     var liveTargetOffsetMs: Long = com.nuvio.tv.core.lumora.LiveReservePolicy.INITIAL_OFFSET_MS
+    suspend fun warmCurrentLiveHls(url: String, headers: Map<String, String>, offsetMs: Long, bitrate: Long):
+        LiveRollingDiskCache.WarmResult? =
+        LiveRollingDiskCache.warmHls(context, liveDiskSession, url, sanitizeHeaders(headers), offsetMs, bitrate)
+
     var useParallelConnections: Boolean = PlayerSettings.DEFAULT_USE_PARALLEL_CONNECTIONS
     var parallelConnectionCount: Int = PlayerSettings.DEFAULT_PARALLEL_CONNECTION_COUNT
     var parallelChunkSizeKb: Int = PlayerSettings.DEFAULT_PARALLEL_CHUNK_SIZE_KB
@@ -226,18 +247,31 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
         )
         val isHls = resolvedMimeType == MimeTypes.APPLICATION_M3U8
         val isDash = resolvedMimeType == MimeTypes.APPLICATION_MPD
-        val httpDataSourceFactory = if (isHls || isDash) {
-            val adaptiveFactory = DefaultDataSource.Factory(
+        val adaptiveNetworkFactory = if (isHls || isDash) {
+            DefaultDataSource.Factory(
                 context,
                 PlayerPlaybackNetworking.createHttpDataSourceFactory(
                     sanitizedHeaders,
                     useLongReadTimeout = isLoopbackUrl(url),
                 ),
             )
-            if (isHls) HlsParameterSetInitDataSource.Factory(adaptiveFactory) else adaptiveFactory
         } else {
             PlayerPlaybackNetworking.createDataSourceFactory(context, sanitizedHeaders)
         }
+        val httpDataSourceFactory = if (isHls) HlsParameterSetInitDataSource.Factory(adaptiveNetworkFactory)
+            else adaptiveNetworkFactory
+        val liveDiskFactory = if (liveResilienceEnabled && (isHls || isDash) && clearKeys == null &&
+                !isLoopbackUrl(url) && Uri.parse(url).scheme in setOf("http", "https"))
+            LiveRollingDiskCache.factory(context, liveDiskSession, url, sanitizedHeaders, adaptiveNetworkFactory)
+            else null
+        val hlsFactory = if (liveDiskFactory != null) HlsMediaSource.Factory(HlsDataSourceFactory { type ->
+            // Manifest and DRM/encryption key requests must always go upstream.
+            if (type == C.DATA_TYPE_MEDIA || type == C.DATA_TYPE_MEDIA_INITIALIZATION)
+                liveDiskFactory.createDataSource() else httpDataSourceFactory.createDataSource()
+        }) else HlsMediaSource.Factory(httpDataSourceFactory)
+        val dashFactory = if (liveDiskFactory != null)
+            DashMediaSource.Factory(DefaultDashChunkSource.Factory(liveDiskFactory), adaptiveNetworkFactory)
+            else DashMediaSource.Factory(httpDataSourceFactory)
 
         val mediaItemBuilder = MediaItem.Builder().setUri(url)
         if (liveResilienceEnabled && (isHls || isDash)) {
@@ -390,12 +424,12 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
         }
 
         val mediaSource = when {
-            isHls && !forceDefaultFactory -> HlsMediaSource.Factory(httpDataSourceFactory)
+            isHls && (!forceDefaultFactory || liveDiskFactory != null) -> hlsFactory
                 .setAllowChunklessPreparation(true)
                 .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
                 .apply { drmSessionManager?.let { manager -> setDrmSessionManagerProvider { manager } } }
                 .createMediaSource(mediaItem)
-            isDash && !forceDefaultFactory -> DashMediaSource.Factory(httpDataSourceFactory)
+            isDash && (!forceDefaultFactory || liveDiskFactory != null) -> dashFactory
                 .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
                 .apply { drmSessionManager?.let { manager -> setDrmSessionManagerProvider { manager } } }
                 .createMediaSource(mediaItem)
