@@ -129,8 +129,9 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
         if (!stream.behaviorHints?.clearKeys.isNullOrBlank()) return null
         val url = stream.url ?: return null
         val request = normalizePlaybackRequest(url, sanitizeHeaders(stream.behaviorHints?.proxyHeaders?.request))
-        if (inferMimeType(request.url, stream.behaviorHints?.filename,
-                stream.behaviorHints?.proxyHeaders?.response, stream.declaredType) != MimeTypes.APPLICATION_M3U8) return null
+        val mime = inferMimeType(request.url, stream.behaviorHints?.filename,
+                stream.behaviorHints?.proxyHeaders?.response, stream.declaredType)
+        if (mime != null && mime != MimeTypes.APPLICATION_M3U8) return null
         if (isLoopbackUrl(request.url)) return null
         val config = com.nuvio.tv.core.lumora.LiveReservePolicy.config(
             com.nuvio.tv.ui.screens.settings.MemoryBudget.isLowRamTier,

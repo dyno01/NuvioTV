@@ -571,7 +571,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                 DefaultLoadControl.Builder()
                     .setAllocator(allocator)
                     .setTargetBufferBytes(targetMb * 1024 * 1024)
-                    .setBufferDurationsMs(reserve.minBufferMs, reserve.maxBufferMs, 2_500, 5_000)
+                    .setBufferDurationsMs(reserve.minBufferMs, reserve.maxBufferMs, 4_000, 7_000)
                     .setPrioritizeTimeOverSizeThresholds(false)
                     .setBackBuffer(0, false)
                     .build()

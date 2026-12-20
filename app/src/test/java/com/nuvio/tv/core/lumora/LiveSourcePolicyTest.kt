@@ -182,8 +182,17 @@ class LiveSourcePolicyTest {
     @Test fun `live offset adapts to rolling manifest history`() {
         assertEquals(12_000L, LiveReservePolicy.safeOffset(0, 60_000))
         assertEquals(9_000L, LiveReservePolicy.safeOffset(18_000, 60_000))
-        assertEquals(30_000L, LiveReservePolicy.safeOffset(60_000, 90_000))
+        assertEquals(40_000L, LiveReservePolicy.safeOffset(60_000, 90_000))
         assertEquals(60_000L, LiveReservePolicy.safeOffset(120_000, 60_000))
+    }
+
+    @Test fun `unreported video bitrate has a conservative fallback`() {
+        assertEquals(5_000_000, LiveReservePolicy.bandwidthBudget(null, 1080))
+        assertEquals(3_000_000, LiveReservePolicy.bandwidthBudget(-1, 720))
+        assertEquals(2_000_000, LiveReservePolicy.bandwidthBudget(2_000_000, 1080))
+        assertEquals(null, LiveReservePolicy.bandwidthBudget(null, null))
+        assertTrue(LiveReservePolicy.canWarmStandby(20_000, 16_000_000,
+            LiveReservePolicy.bandwidthBudget(null, 1080)!!, 1000))
     }
 
     @Test fun `standby prefetch never competes with a weak or empty active buffer`() {

@@ -134,10 +134,15 @@ internal object LiveRollingDiskCache {
                 val resolved = ds.uri ?: uri
                 val out = ByteArrayOutputStream()
                 val block = ByteArray(8192)
+                var headerChecked = false
                 while (out.size() <= MAX_PLAYLIST_BYTES) {
                     val n = ds.read(block, 0, block.size)
                     if (n == C.RESULT_END_OF_INPUT) break
                     out.write(block, 0, n)
+                    // An extensionless URL may be a proxy. Stop immediately if
+                    // its response is not an HLS playlist instead of reading video.
+                    if (!headerChecked && out.size() >= 16 && !out.toString("UTF-8").trimStart('﻿', ' ', '\r', '\n', '\t').startsWith("#EXTM3U")) return null
+                    if (out.size() >= 16) headerChecked = true
                 }
                 if (out.size() > MAX_PLAYLIST_BYTES) null else
                     resolved to HlsPlaylistParser().parse(resolved, ByteArrayInputStream(out.toByteArray()))

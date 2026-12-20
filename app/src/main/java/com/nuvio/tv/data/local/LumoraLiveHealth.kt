@@ -15,14 +15,19 @@ class LumoraLiveHealth(context: Context, profile: Int) {
     private fun entry(key: String) = runCatching { JSONObject(prefs.getString(key, "{}") ?: "{}") }.getOrDefault(JSONObject())
     fun hidden(key: String, now: Long = System.currentTimeMillis()) = entry(key).optLong("until") > now
     fun failures(key: String): Int = entry(key).optInt("failures")
-    @Synchronized fun failure(key: String) {
+    fun recentlyGood(key: String, now: Long = System.currentTimeMillis()): Boolean =
+        now - entry(key).optLong("last_good", 0L) in 0L..(30 * 60_000L)
+    fun canRescue(key: String): Boolean = recentlyGood(key) && (!hidden(key) || entry(key).optBoolean("soft"))
+    @Synchronized fun failure(key: String, transient: Boolean = false): Long {
         val count = (failures(key) + 1).coerceAtMost(8)
         val now = System.currentTimeMillis()
+        val duration = if (transient && recentlyGood(key)) 45_000L else LiveBufferWindow.cooldownMs(count)
         val editor = prefs.edit().putString(key, entry(key).put("failures", count)
-            .put("recorded", now).put("until", now + LiveBufferWindow.cooldownMs(count)).toString())
+            .put("soft", transient && recentlyGood(key)).put("recorded", now).put("until", now + duration).toString())
         if (prefs.all.size >= 256) prefs.all.keys.sortedBy { entry(it).optLong("recorded") }
             .take((prefs.all.size - 254).coerceAtLeast(1)).filterNot { it == key }.forEach { editor.remove(it) }
         editor.apply()
+        return duration
     }
     @Synchronized fun observed(key: String) {
         if (prefs.contains(key)) return
@@ -33,9 +38,9 @@ class LumoraLiveHealth(context: Context, profile: Int) {
         editor.apply()
     }
     @Synchronized fun healthy(key: String) {
-        val count = failures(key)
-        prefs.edit().putString(key, entry(key).put("failures", (count - 1).coerceAtLeast(0))
-            .put("recorded", System.currentTimeMillis()).put("until", 0).toString()).apply()
+        val now = System.currentTimeMillis()
+        prefs.edit().putString(key, entry(key).put("failures", 0)
+            .put("last_good", now).put("soft", false).put("recorded", now).put("until", 0).toString()).apply()
     }
     /** Startup and rebuffer observations are cheap, no active probes or extra connections. */
     @Synchronized fun measurement(key: String, startupMs: Long? = null, bufferMs: Long? = null) {
