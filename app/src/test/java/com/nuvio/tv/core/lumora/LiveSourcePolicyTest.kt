@@ -170,4 +170,21 @@ class LiveSourcePolicyTest {
         assertFalse(LiveSourcePolicy.sameChannelForPlayback(original, LiveSourcePolicy.identity("Zee Talkies HD"), Quality.UNKNOWN))
         assertFalse(LiveSourcePolicy.compatibleQuality(LiveSourcePolicy.identity("Zee Talkies HD"), Quality.UNKNOWN, Quality.SD))
     }
+    @Test fun `live reserve has a bounded memory budget on low RAM televisions`() {
+        val low = LiveReservePolicy.config(true, 24)
+        assertEquals(24, low.targetMb)
+        assertEquals(60_000L, low.targetOffsetMs)
+        assertEquals(120_000, low.maxBufferMs)
+        assertEquals(32, LiveReservePolicy.config(true, 200).targetMb)
+        assertEquals(64, LiveReservePolicy.config(false, 200).targetMb)
+    }
+
+    @Test fun `PenguPlay Marathi prefix matches only the correct Marathi stations and variants`() {
+        assertEquals(LiveSourcePolicy.identity("ABP Majha"), LiveSourcePolicy.identity("📺 MARATHI: ABP MAJHA"))
+        assertEquals(LiveSourcePolicy.identity("Zee Talkies HD"), LiveSourcePolicy.identity("📺 MARATHI ┃ ZEE TALKIES HD"))
+        assertEquals(LiveSourcePolicy.identity("Saam TV HD"), LiveSourcePolicy.identity("📺 MARATHI ┃ SAAM MARATHI HD"))
+        assertFalse(LiveSourcePolicy.sameChannel(LiveSourcePolicy.identity("ABP Majha"), LiveSourcePolicy.identity("📺 HINDI┃ ABP NEWS")))
+        assertFalse(LiveSourcePolicy.sameChannel(LiveSourcePolicy.identity("Zee Talkies"), LiveSourcePolicy.identity("📺 MARATHI ┃ ZEE TALKIES HD")))
+    }
+
 }

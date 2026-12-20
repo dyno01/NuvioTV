@@ -121,6 +121,7 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
     }
 
     var liveResilienceEnabled: Boolean = false
+    var liveTargetOffsetMs: Long = 60_000L
     var useParallelConnections: Boolean = PlayerSettings.DEFAULT_USE_PARALLEL_CONNECTIONS
     var parallelConnectionCount: Int = PlayerSettings.DEFAULT_PARALLEL_CONNECTION_COUNT
     var parallelChunkSizeKb: Int = PlayerSettings.DEFAULT_PARALLEL_CHUNK_SIZE_KB
@@ -242,7 +243,7 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
         if (liveResilienceEnabled && (isHls || isDash)) {
             // Media3 applies this only to live windows; the manifest still bounds the offset.
             mediaItemBuilder.setLiveConfiguration(MediaItem.LiveConfiguration.Builder()
-                .setTargetOffsetMs(15_000L)
+                .setTargetOffsetMs(liveTargetOffsetMs)
                 .setMaxPlaybackSpeed(1.0f)
                 .build())
         }

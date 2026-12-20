@@ -48,6 +48,13 @@ object LiveSourcePolicy {
 
     fun identity(title: String): Identity {
         var base = normalized(title).replaceFirst(tvIcon, "").replaceFirst(sourceGroup, "").trim()
+        // The report confirms that PenguPlay prefixes these intrinsically Marathi
+        // stations with MARATHI: or MARATHI ┃. Strip only for these exact stations.
+        val marathiPrefix = Regex("""^marathi\s*[:┃|]\s*""")
+        val withoutMarathi = base.replaceFirst(marathiPrefix, "")
+        if (withoutMarathi != base && Regex("""^(abp\s+ma(?:jha|za|ajha|jhaa)|saam(?:\s+tv|\s+marathi)?|zee\s+talkies)(?:\s|$)""").containsMatchIn(withoutMarathi)) {
+            base = withoutMarathi
+        }
         var variant = Quality.UNKNOWN
         while (true) {
             val match = suffix.find(base) ?: break

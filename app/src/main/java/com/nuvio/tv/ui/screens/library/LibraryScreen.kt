@@ -199,13 +199,30 @@ fun LibraryScreen(
         routes.prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { routes.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    val favouriteChannels = remember(uiState.allItems, manuallyAdded, manuallyExcluded, liveRevision) {
+    val installedAddons by viewModel.installedAddons.collectAsState(initial = emptyList())
+    val favouriteChannels = remember(uiState.allItems, manuallyAdded, manuallyExcluded, liveRevision, installedAddons) {
         uiState.allItems.filter {
             val key = it.shelfKey()
             key !in manuallyExcluded && (it.type.equals("channel", true) ||
-                key in manuallyAdded || routes.confirmed(it))
+                key in manuallyAdded || routes.confirmed(it) ||
+                com.nuvio.tv.core.lumora.LiveSourcePolicy.knownStation(it.type,
+                    installedAddons.firstOrNull { addon -> addon.baseUrl == it.addonBaseUrl }?.displayName, it.name, false))
         }.distinctBy { it.shelfKey() }
     }
+    val unavailableKeys = remember(favouriteChannels, liveRevision, installedAddons) {
+        favouriteChannels.filter { routes.unavailable(it) && routes.route(it, installedAddons) == null }
+            .map { it.shelfKey() }.toSet()
+    }
+    val providerLabels = remember(favouriteChannels, installedAddons, liveRevision) {
+        favouriteChannels.associate { item ->
+            val route = routes.route(item, installedAddons)
+            item.shelfKey() to (installedAddons.firstOrNull {
+                it.baseUrl == (route?.addonBaseUrl ?: item.addonBaseUrl)
+            }?.displayName.orEmpty().substringBefore(" · "))
+        }
+    }
+    var channelOptions by remember { mutableStateOf<com.nuvio.tv.domain.model.LibraryEntry?>(null) }
+    var confirmRemoveChannel by remember { mutableStateOf<com.nuvio.tv.domain.model.LibraryEntry?>(null) }
     val favouriteKeys = remember(favouriteChannels) { favouriteChannels.map { it.shelfKey() }.toSet() }
     fun onToggleChannelMembership(item: com.nuvio.tv.domain.model.LibraryEntry) {
         val key = item.shelfKey()
@@ -237,9 +254,20 @@ fun LibraryScreen(
     val hasServers = servers.enabledConnections.isNotEmpty()
     val viewModes = LibraryViewMode.entries.filter { it != LibraryViewMode.Servers || hasServers }
     val viewMode = selectedViewMode.takeIf { it in viewModes } ?: LibraryViewMode.Saved
+    LaunchedEffect(favouriteChannels, installedAddons, shelfProfileId, viewMode) {
+        if (viewMode != LibraryViewMode.Saved || favouriteChannels.isEmpty() || installedAddons.isEmpty()) return@LaunchedEffect
+        while (true) {
+            try { viewModel.auditFavouriteChannels(favouriteChannels, installedAddons) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { /* transient provider failure is not absence */ }
+            liveRevision++
+            kotlinx.coroutines.delay(15 * 60_000L)
+        }
+    }
     var activeCloudItem by remember { mutableStateOf<CloudLibraryItem?>(null) }
     var pendingCloudPlayback by remember { mutableStateOf<CloudLibraryPlaybackInfo?>(null) }
     var showCloudPlayerChoice by remember { mutableStateOf(false) }
+    val favouriteFocusRequester = remember { FocusRequester() }
     val primaryFocusRequester = remember { FocusRequester() }
     val selectorFocusRequester = remember { FocusRequester() }
     val gridState = rememberLazyGridState()
@@ -303,7 +331,7 @@ fun LibraryScreen(
         }
     }
 
-    LaunchedEffect(uiState.isLoading, uiState.sourceMode, uiState.listTabs.size) {
+    LaunchedEffect(uiState.isLoading, uiState.sourceMode, uiState.listTabs.size, favouriteChannels.isNotEmpty()) {
         if (!uiState.isLoading && pendingPrimaryFocus && viewMode == LibraryViewMode.Servers && serverFocusTarget != null) {
             pendingPrimaryFocus = false
         }
@@ -313,7 +341,16 @@ fun LibraryScreen(
             val restoreRequester = restoreKey?.let { posterFocusRequesters[it] }
 
             var focused = false
-            if (restoreIndex != null && restoreRequester != null) {
+            if (viewMode == LibraryViewMode.Saved && showFavouriteShelves &&
+                favouriteChannels.any { it.shelfKey() !in unavailableKeys }) {
+                runCatching { gridState.scrollToItem(0) }
+                for (attempt in 0 until 5) {
+                    focused = runCatching { favouriteFocusRequester.requestFocus() }.getOrDefault(false)
+                    if (focused) break
+                    delay(32)
+                }
+            }
+            if (!focused && restoreIndex != null && restoreRequester != null) {
                 if (gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0) {
                     runCatching { gridState.scrollToItem(restoreIndex) }
                 }
@@ -507,6 +544,9 @@ fun LibraryScreen(
             item(key = "lumora_favourite_shelves", span = { GridItemSpan(maxLineSpan) }) {
                 if (showFavouriteShelves) LumoraFavouriteShelves(
                     channels = favouriteChannels,
+                    unavailableKeys = unavailableKeys,
+                    providerLabels = providerLabels,
+                    initialFocusRequester = favouriteFocusRequester,
                     candidateItems = shelfCandidates,
                     includedKeys = favouriteKeys,
                     onToggleMembership = { onToggleChannelMembership(it) },
@@ -518,7 +558,7 @@ fun LibraryScreen(
                             onNavigateToDetail(resolved.first, resolved.second, resolved.third)
                         }
                     },
-                    onOptions = { viewModel.posterOptions.show(it.toMetaPreview(), it.addonBaseUrl) },
+                    onOptions = { channelOptions = it },
                     onClassicView = { setFavouriteShelvesVisible(false) }
                 ) else Button(onClick = { setFavouriteShelvesVisible(true) }) { Text("Show favourite shelves") }
             }
@@ -638,7 +678,10 @@ fun LibraryScreen(
                     focusRequester = posterFocusRequesters[focusKey],
                     onClick = {
                         lastFocusedPosterKey = focusKey
-                        onNavigateToDetail(item.id, item.type, item.addonBaseUrl)
+                        if (item.shelfKey() in favouriteKeys) scope.launch {
+                            val resolved = viewModel.preferredFavouriteRoute(item)
+                            onNavigateToDetail(resolved.first, resolved.second, resolved.third)
+                        } else onNavigateToDetail(item.id, item.type, item.addonBaseUrl)
                     },
                     onOptions = { viewModel.posterOptions.show(previewForLongPress, item.addonBaseUrl) }
                 ) else GridContentCard(
@@ -656,13 +699,29 @@ fun LibraryScreen(
                         lastFocusedPosterKey = focusKey
                         val backdrop = viewModel.getCachedBackdrop(item.id, item.type)
                         HeroBackdropState.update(backdrop)
-                        onNavigateToDetail(item.id, item.type, item.addonBaseUrl)
+                        if (item.shelfKey() in favouriteKeys) scope.launch {
+                            val resolved = viewModel.preferredFavouriteRoute(item)
+                            onNavigateToDetail(resolved.first, resolved.second, resolved.third)
+                        } else onNavigateToDetail(item.id, item.type, item.addonBaseUrl)
                     },
                     onLongPress = {
                         lastFocusedPosterKey = focusKey
                         viewModel.posterOptions.show(previewForLongPress, item.addonBaseUrl)
                     }
                 )
+            }
+            if (showFavouriteShelves && unavailableKeys.isNotEmpty()) {
+                item(key = "lumora_unavailable_channels", span = { GridItemSpan(maxLineSpan) }) {
+                    LumoraUnavailableChannels(
+                        channels = favouriteChannels.filter { it.shelfKey() in unavailableKeys },
+                        providerLabels = providerLabels,
+                        onPlay = { channel -> scope.launch {
+                            val resolved = viewModel.preferredFavouriteRoute(channel)
+                            onNavigateToDetail(resolved.first, resolved.second, resolved.third)
+                        } },
+                        onOptions = { channelOptions = it }
+                    )
+                }
             }
         } else if (viewMode == LibraryViewMode.Servers) {
             libraryServerContent(
@@ -869,6 +928,22 @@ fun LibraryScreen(
         }
     }
 
+    channelOptions?.let { item ->
+        com.nuvio.tv.ui.components.NuvioDialog(onDismiss = { channelOptions = null }, title = item.name) {
+            Button(onClick = { onToggleChannelMembership(item); channelOptions = null }) { Text("Remove from favourites") }
+            Button(onClick = { channelOptions = null; confirmRemoveChannel = item }) { Text("Remove from library…") }
+            Button(onClick = { channelOptions = null; viewModel.posterOptions.show(item.toMetaPreview(), item.addonBaseUrl) }) { Text("More options") }
+            Button(onClick = { channelOptions = null }) { Text("Cancel") }
+        }
+    }
+    confirmRemoveChannel?.let { item ->
+        com.nuvio.tv.ui.components.NuvioDialog(onDismiss = { confirmRemoveChannel = null },
+            title = "Remove saved channel?", subtitle = item.name) {
+            Text("Remove this channel from your library and favourite rows.")
+            Button(onClick = { confirmRemoveChannel = null; viewModel.removeSavedFavourite(item) }) { Text("Remove") }
+            Button(onClick = { confirmRemoveChannel = null }) { Text("Cancel") }
+        }
+    }
     val posterOptionsState by viewModel.posterOptions.state.collectAsState()
     com.nuvio.tv.ui.components.posteroptions.PosterOptionsHost(
         state = posterOptionsState,

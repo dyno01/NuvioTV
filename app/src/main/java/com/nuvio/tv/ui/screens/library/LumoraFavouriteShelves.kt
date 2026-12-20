@@ -1,6 +1,6 @@
 package com.nuvio.tv.ui.screens.library
-
 import android.content.Context
+
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -53,6 +53,9 @@ internal fun readFavouriteShelfKeys(raw: String?): List<String> = runCatching {
 @Composable
 internal fun LumoraFavouriteShelves(
     channels: List<LibraryEntry>,
+    unavailableKeys: Set<String>,
+    providerLabels: Map<String, String>,
+    initialFocusRequester: FocusRequester,
     candidateItems: List<LibraryEntry>,
     includedKeys: Set<String>,
     onToggleMembership: (LibraryEntry) -> Unit,
@@ -101,6 +104,9 @@ internal fun LumoraFavouriteShelves(
             .putString("second", JSONArray(preserved.second).toString()).apply()
     }
     LaunchedEffect(order, prefs) { if (channels.isNotEmpty() && order != stored) persist(order) }
+    val visibleOrder = if (editing) order else FavouriteShelfOrder(
+        order.first.filterNot { it in unavailableKeys }, order.second.filterNot { it in unavailableKeys })
+    val firstPlayableKey = visibleOrder.first.firstOrNull() ?: visibleOrder.second.firstOrNull()
     val accent = Color(0xFFB9A3FF)
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Favourite channels", style = MaterialTheme.typography.headlineSmall)
@@ -128,7 +134,7 @@ internal fun LumoraFavouriteShelves(
         if (listMode && !editing && channels.isNotEmpty()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp),
                 verticalAlignment = Alignment.Top) {
-                for ((index, keys) in listOf(order.first, order.second).withIndex()) {
+                for ((index, keys) in listOf(visibleOrder.first, visibleOrder.second).withIndex()) {
                     val name = if (index == 0) firstName else secondName
                     var limit by remember(profileId, index) { mutableIntStateOf(24) }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -138,7 +144,9 @@ internal fun LumoraFavouriteShelves(
                         keys.take(limit).forEach { channelKey ->
                             key(channelKey) {
                                 byKey[channelKey]?.let { channel ->
-                                    FavouriteChannelListItem(channel, false, null, { onPlay(channel) }, { onOptions(channel) })
+                                    FavouriteChannelListItem(channel, false, providerLabels[channelKey]?.takeIf { it.isNotBlank() },
+                                        { onPlay(channel) }, { onOptions(channel) },
+                                        modifier = if (channelKey == firstPlayableKey) Modifier.focusRequester(initialFocusRequester) else Modifier)
                                 }
                             }
                         }
@@ -147,7 +155,7 @@ internal fun LumoraFavouriteShelves(
                 }
             }
         }
-        if ((!listMode || editing) && (channels.isNotEmpty() || editing)) for ((index, keys) in listOf(order.first, order.second).withIndex()) {
+        if ((!listMode || editing) && (channels.isNotEmpty() || editing)) for ((index, keys) in listOf(visibleOrder.first, visibleOrder.second).withIndex()) {
             val name = if (index == 0) firstName else secondName
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 // A row title is never a text-input focus target. Rename opens a
@@ -171,7 +179,8 @@ internal fun LumoraFavouriteShelves(
                             accent = accent,
                             onClick = { if (editing) picked = channelKey else onPlay(channel) },
                             onLongClick = { if (editing) picked = channelKey else onOptions(channel) },
-                            onFocused = {}
+                            onFocused = {},
+                            statusLabel = providerLabels[channelKey]?.takeIf { it.isNotBlank() }
                         )
                     }
                 }
@@ -184,10 +193,11 @@ internal fun LumoraFavouriteShelves(
                             val rowAnchor = if (channelKey == firstVisible) Modifier.focusRequester(rowRequesters[index]) else Modifier
                             val vertical = if (editing) Modifier else Modifier.focusProperties {
                                 // A row-to-row key press must not be swallowed by the nested horizontal list.
-                                if (index == 0 && order.second.isNotEmpty()) down = rowRequesters[1]
-                                if (index == 1 && order.first.isNotEmpty()) up = rowRequesters[0]
+                                if (index == 0 && visibleOrder.second.isNotEmpty()) down = rowRequesters[1]
+                                if (index == 1 && visibleOrder.first.isNotEmpty()) up = rowRequesters[0]
                             }
-                            renderTile(channelKey, rowAnchor.then(vertical))
+                            val initial = if (channelKey == firstPlayableKey) Modifier.focusRequester(initialFocusRequester) else Modifier
+                            renderTile(channelKey, initial.then(rowAnchor).then(vertical))
                         }
                     }
                 }
@@ -255,6 +265,29 @@ internal fun LumoraFavouriteShelves(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
+internal fun LumoraUnavailableChannels(
+    channels: List<LibraryEntry>, providerLabels: Map<String, String>,
+    onPlay: (LibraryEntry) -> Unit, onOptions: (LibraryEntry) -> Unit
+) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Temporarily unavailable", style = MaterialTheme.typography.titleLarge)
+        Text("Saved channels return to their previous positions when a source recovers. Select to retry.",
+            style = MaterialTheme.typography.bodySmall, color = Color(0xFFAAA5B6))
+        channels.groupBy { providerLabels[it.shelfKey()].orEmpty().ifBlank { "Other addon" } }.forEach { (provider, items) ->
+            Text(provider, style = MaterialTheme.typography.titleMedium)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(vertical = 6.dp)) {
+                items(items, key = { it.shelfKey() }) { channel ->
+                    FavouriteChannelTile(channel, false, Color(0xFFFFB6A1), { onPlay(channel) },
+                        { onOptions(channel) }, {}, statusLabel = "Retry · unavailable")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
 private fun ShelfRenameDialog(initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var name by remember(initial) { mutableStateOf(initial) }
     val saveFocus = remember { FocusRequester() }
@@ -291,10 +324,11 @@ private fun ShelfRenameDialog(initial: String, onDismiss: () -> Unit, onSave: (S
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun FavouriteChannelListItem(
-    channel: LibraryEntry, selected: Boolean, action: String?, onClick: () -> Unit, onLongClick: () -> Unit
+    channel: LibraryEntry, selected: Boolean, action: String?, onClick: () -> Unit, onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(onClick = onClick, onLongClick = onLongClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (selected) Color(0xFF463668) else Color(0xFF211E2B),
@@ -351,7 +385,8 @@ private fun FavouriteChannelTile(
             }
             Text(channel.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
             val quality = LiveSourcePolicy.identity(channel.name).quality
-            Text(statusLabel ?: if (quality == LiveSourcePolicy.Quality.UNKNOWN) "LIVE" else quality.name,
+            Text(listOfNotNull(statusLabel, quality.takeUnless { it == LiveSourcePolicy.Quality.UNKNOWN }?.name)
+                .joinToString(" · ").ifBlank { "LIVE" },
                 color = accent, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }

@@ -161,6 +161,7 @@ data class LibraryUiState(
 class LibraryViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
     private val addonRepository: com.nuvio.tv.domain.repository.AddonRepository,
+    private val favouriteAudit: com.nuvio.tv.core.lumora.FavouriteChannelAudit,
     private val cloudLibraryRepository: CloudLibraryRepository,
     private val cloudPlaybackSessionStore: CloudLibraryPlaybackSessionStore,
     private val externalPlaybackTracker: ExternalPlaybackTracker,
@@ -183,6 +184,31 @@ class LibraryViewModel @Inject constructor(
     val activeProfileId = profileManager.activeProfileId
     val launcherSupported: Boolean
         get() = com.nuvio.tv.core.sync.androidtv.SavedLauncherRows.isSupported(context)
+
+    val installedAddons = addonRepository.getInstalledAddons()
+    suspend fun auditFavouriteChannels(items: List<LibraryEntry>, addons: List<com.nuvio.tv.domain.model.Addon>) {
+        favouriteAudit.refresh(activeProfileId.value, items, addons)
+    }
+
+    fun removeSavedFavourite(item: LibraryEntry) {
+        if (uiState.value.sourceMode != LibrarySourceMode.LOCAL) {
+            // Preserve tracking service list membership confirmations.
+            posterOptions.show(item.toMetaPreview(), item.addonBaseUrl)
+            return
+        }
+        val profile = activeProfileId.value
+        viewModelScope.launch {
+            try {
+                if (activeProfileId.value != profile || !libraryRepository.isInLibrary(item.id, item.type).first()) return@launch
+                libraryRepository.toggleDefault(com.nuvio.tv.domain.model.LibraryEntryInput(
+                    itemId = item.id, itemType = item.type, title = item.name, poster = item.poster,
+                    posterShape = item.posterShape, background = item.background, logo = item.logo,
+                    description = item.description, releaseInfo = item.releaseInfo, imdbRating = item.imdbRating,
+                    genres = item.genres, addonBaseUrl = item.addonBaseUrl))
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { setError("Unable to remove saved channel") }
+        }
+    }
 
     suspend fun preferredFavouriteRoute(item: com.nuvio.tv.domain.model.LibraryEntry): Triple<String, String, String?> {
         val original = Triple(item.id, item.type, item.addonBaseUrl)

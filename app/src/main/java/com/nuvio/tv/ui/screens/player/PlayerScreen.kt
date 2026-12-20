@@ -1753,6 +1753,7 @@ fun PlayerScreen(
 
         if (showQuickSwitch && onQuickSwitch != null && partyState.party == null) {
             LibraryQuickSwitch(currentId = quickSwitchCurrentId, currentType = quickSwitchCurrentType, live = uiState.isLive,
+                playingAddon = uiState.currentStreamAddonName,
                 onClose = { showQuickSwitch = false; viewModel.hideControls() },
                 onSelect = { item, manual ->
                     if (!exitDispatched) {

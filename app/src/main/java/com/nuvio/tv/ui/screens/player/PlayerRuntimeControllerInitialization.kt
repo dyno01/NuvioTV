@@ -564,13 +564,14 @@ internal fun PlayerRuntimeController.initializePlayer(
                 // opening competing range connections on a congested connection.
                 effectiveBackBufferDurationMs = 0
                 currentBitrateAwareLoadControl = null
-                val targetMb = minOf(MemoryBudget.budgetMb, if (MemoryBudget.isLowRamTier) 24 else 48)
+                val reserve = com.nuvio.tv.core.lumora.LiveReservePolicy.config(MemoryBudget.isLowRamTier, MemoryBudget.budgetMb)
+                val targetMb = reserve.targetMb
                 val allocator = androidx.media3.exoplayer.upstream.DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE)
                 NuvioExoPlayerPerformanceHelper.liveAllocator = allocator
                 DefaultLoadControl.Builder()
                     .setAllocator(allocator)
                     .setTargetBufferBytes(targetMb * 1024 * 1024)
-                    .setBufferDurationsMs(15_000, 35_000, 2_500, 5_000)
+                    .setBufferDurationsMs(reserve.minBufferMs, reserve.maxBufferMs, 2_500, 5_000)
                     .setPrioritizeTimeOverSizeThresholds(false)
                     .setBackBuffer(0, false)
                     .build()
@@ -655,6 +656,8 @@ internal fun PlayerRuntimeController.initializePlayer(
             mediaSourceFactory.bufferBudgetManaged = playerSettings.bufferBudgetManaged
             mediaSourceFactory.vodCacheEnabled = !resilientLive && playerSettings.vodCacheEnabled
             mediaSourceFactory.liveResilienceEnabled = resilientLive
+            mediaSourceFactory.liveTargetOffsetMs = com.nuvio.tv.core.lumora.LiveReservePolicy.config(
+                MemoryBudget.isLowRamTier, MemoryBudget.budgetMb).targetOffsetMs
             mediaSourceFactory.vodCacheSizeMode = playerSettings.vodCacheSizeMode
             mediaSourceFactory.vodCacheSizeMb = playerSettings.vodCacheSizeMb
             mediaSourceFactory.nativeEngineEnabled = playerSettings.nuvioPerformanceModeEnabled

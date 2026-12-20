@@ -48,6 +48,8 @@ private fun PlayerRuntimeController.connectedForFailover(): Boolean = runCatchin
 }.getOrDefault(false)
 
 internal class LumoraLiveSession {
+    var auditJob: Job? = null
+    var recheckAddon: Addon? = null
     var confirmedLive = false
     var checkedKnownLive = false
     var hasSwitchedProvider = false
@@ -105,6 +107,13 @@ private suspend fun PlayerRuntimeController.findLiveCatalogMatches(
             else -> 1
         } }.take(64)
     val result = mutableListOf<LiveCatalogMatch>()
+    contentId?.let { id ->
+        val backup = com.nuvio.tv.data.local.LumoraFavouriteRoutes(context, profileId)
+            .backup(id, contentType ?: "tv", channelTitle(), addons)
+        if (backup != null) addons.firstOrNull { it.baseUrl == backup.addonBaseUrl }?.let { addon ->
+            result += LiveCatalogMatch(addon, backup.type, backup.id, identity.quality)
+        }
+    }
     addons.forEach { addon ->
         com.nuvio.tv.core.lumora.LiveStationIndex.matches(addon.baseUrl, identity, actualQuality).forEach { item ->
             result += LiveCatalogMatch(addon, item.type, item.id, item.identity.quality, item.genericHd)
@@ -355,6 +364,7 @@ internal fun PlayerRuntimeController.startLumoraHealthMonitor() {
                 }
                 if (!session.firstFrameRecorded) {
                     session.firstFrameRecorded = true
+                    com.nuvio.tv.data.local.LumoraFavouriteRoutes(context, profileId).markAvailable(channelTitle())
                     val startupMs = lastPlaybackDiagnosticsForReport.takeIf {
                         it.streamUrl == currentStreamUrl && it.firstFrameMs >= 0
                     }?.firstFrameMs ?: (now - session.observedAtMs).coerceAtLeast(0)
@@ -398,6 +408,25 @@ internal fun PlayerRuntimeController.startLumoraHealthMonitor() {
                             liveDiagnostic("favourite_route_verified")
                         }
                     }
+                    if (session.healthySeconds >= 15 && session.auditJob?.isActive != true &&
+                        session.recheckAddon != null && exo != null && exo.totalBufferedDuration >= 8_000L) {
+                        val failed = session.recheckAddon
+                        session.recheckAddon = null
+                        session.auditJob = scope.launch {
+                            try {
+                                val installed = withTimeoutOrNull(2000) { addonRepository.getInstalledAddons().first() }.orEmpty()
+                                val entries = withTimeoutOrNull(2000) { savedLibraryRepository.libraryItems.first() }.orEmpty()
+                                    .filter { it.addonBaseUrl == failed?.baseUrl &&
+                                        LiveSourcePolicy.knownStation(it.type, failed?.displayName, it.name, false) }
+                                favouriteAudit.refresh(profileId, entries, installed) {
+                                    !isInBackground && !isReleasingPlayer && !userPausedManually &&
+                                        _uiState.value.isPlaying && !_uiState.value.isBuffering &&
+                                        (_exoPlayer?.totalBufferedDuration ?: 0L) >= 8_000L
+                                }
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) { liveDiagnostic("favourite_audit_error") }
+                        }
+                    }
                     if (session.healthySeconds == 60) {
                         lumoraHealth.healthy(activeLumoraHealthKey())
                         lumoraHealth.measurement(activeLumoraHealthKey(), bufferMs = 0)
@@ -426,6 +455,7 @@ internal fun PlayerRuntimeController.tryLumoraLiveFailover(message: String, reco
     if (currentStreamUrl.isBlank()) return false
     val session = lumoraLiveSession
     val failedUrl = currentStreamUrl
+    session.auditJob?.cancel()
     if (!connectedForFailover()) {
         if (recoverable) return false
         sourceFallbackJob = scope.launch {
@@ -617,6 +647,12 @@ internal fun PlayerRuntimeController.tryLumoraLiveFailover(message: String, reco
             session.samples.reset()
             session.startupSeconds = 0
             session.hasSwitchedProvider = session.hasSwitchedProvider || replacement.addonName != failedProvider
+            if (replacement.addonName != failedProvider) {
+                sameProvider.singleOrNull()?.let { addon ->
+                    com.nuvio.tv.data.local.LumoraFavouriteRoutes(context, profileId).requestProviderAudit(addon)
+                    session.recheckAddon = addon
+                }
+            }
             LumoraLiveDiagnostics.playback(context, "replacement_selected", replacement.addonName, channel,
                 replacement.name, replacement.url, requiredQuality, count = session.switchCount)
             // Do not swallow an immediate error from the replacement while this job is still active.
@@ -645,6 +681,9 @@ internal fun PlayerRuntimeController.tryLumoraLiveFailover(message: String, reco
         } else {
             if (recoverable && !networkConstrained) lumoraHealth.failure(key)
             liveDiagnostic("failover_exhausted", count = session.switchCount)
+            if (!networkConstrained && connectedForFailover()) {
+                com.nuvio.tv.data.local.LumoraFavouriteRoutes(context, profileId).markUnavailable(channel)
+            }
             streamCacheKey?.let { streamLinkCacheDataStore.remove(it) }
             _uiState.update { it.copy(error = message, isBuffering = false, showLoadingOverlay = false, showPauseOverlay = false) }
         }
