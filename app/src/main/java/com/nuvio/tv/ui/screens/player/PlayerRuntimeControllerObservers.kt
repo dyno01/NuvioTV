@@ -543,6 +543,7 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
 }
 
 internal fun PlayerRuntimeController.loadSavedProgressFor(season: Int?, episode: Int?) {
+    if (isLumoraLiveChannel()) { clearPendingInitialResumePosition(); return }
     val isCloudLibraryPlayback = contentType.equals("cloud", ignoreCase = true)
     val progressContentId = contentId
     if (!isCloudLibraryPlayback && progressContentId == null) return
@@ -563,6 +564,7 @@ internal fun PlayerRuntimeController.loadSavedProgressFor(season: Int?, episode:
         }
         val progress = newerServerProgress(local)
 
+        if (isLumoraLiveChannel()) return@launch
         progress?.let { saved ->
 
             if (saved.isInProgress()) {
@@ -594,6 +596,7 @@ internal fun PlayerRuntimeController.loadSavedProgressFor(season: Int?, episode:
  * player lifecycle and can lose the resume position entirely.
  */
 internal suspend fun PlayerRuntimeController.loadSavedProgressSuspend(season: Int?, episode: Int?) {
+    if (isLumoraLiveChannel()) { clearPendingInitialResumePosition(); return }
     val isCloudLibraryPlayback = contentType.equals("cloud", ignoreCase = true)
     val progressContentId = contentId
     if (!isCloudLibraryPlayback && progressContentId == null) return
@@ -741,6 +744,11 @@ internal fun PlayerRuntimeController.recomputeMergedSkipIntervals() {
 }
 
 internal fun PlayerRuntimeController.tryApplyPendingResumeProgress(player: Player) {
+    if (isLumoraLiveChannel() || player.isCurrentMediaItemLive) {
+        clearPendingInitialResumePosition()
+        releaseHeldPercentResumeFrame()
+        return
+    }
     val saved = pendingResumeProgress ?: return
     if (!player.isCurrentMediaItemSeekable) {
         pendingResumeProgress = null
@@ -772,6 +780,7 @@ private fun PlayerRuntimeController.releaseHeldPercentResumeFrame() {
 }
 
 internal fun PlayerRuntimeController.resolvePendingInitialResumePosition(): Long {
+    if (isLumoraLiveChannel()) { clearPendingInitialResumePosition(); return 0L }
     val saved = pendingResumeProgress ?: return 0L
     val target = when {
         // Placed on the stream's own duration once the player knows it.

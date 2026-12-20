@@ -1278,6 +1278,7 @@ internal fun PlayerRuntimeController.initializePlayer(
 
                     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                         if (isReleasingPlayer) return
+                        if (isCurrentMediaItemLive && contentType.equals("tv", true)) lumoraLiveSession.confirmedLive = true
                         if (pendingResumeProgress?.isPercentOnlyResume() == true && duration > 0L) {
                             tryApplyPendingResumeProgress(this@apply)
                         }
@@ -1300,6 +1301,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                         // Only mark playbackEnded for real finishes so PlayerScreen does not
                         // dispatch next-episode navigation for short debrid/error placeholders.
                         val naturalEnded = playbackState == Player.STATE_ENDED &&
+                            !isLumoraLiveChannel() && !isCurrentMediaItemLive &&
                             !isPlayingDiscExtra() &&
                             shouldTreatAsNaturalPlaybackCompletion(
                                 hasRenderedFirstFrame = hasRenderedFirstFrame,
@@ -1617,6 +1619,15 @@ internal fun PlayerRuntimeController.initializePlayer(
                             usenetResponse?.headerFields.orEmpty()
                         )
                         cancelStableProgressReset()
+                        // Live transport errors should not spend multiple VOD retries on
+                        // the broken URL or seek to its obsolete playback position.
+                        if (isLumoraLiveChannel()) {
+                            liveDiagnostic("live_player_error", count = error.errorCode,
+                                reason = error.errorCodeName)
+                            if ((error.errorCode in 2000..2999 ||
+                                    error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) &&
+                                tryLumoraLiveFailover(detailedError)) return
+                        }
                         if (permanentUsenetFailure) {
                             val kind = usenetResponse?.headerFields.orEmpty().entries
                                 .firstOrNull { it.key.equals("X-Usenet-Failure", ignoreCase = true) }?.value?.firstOrNull()
@@ -1873,6 +1884,10 @@ internal fun PlayerRuntimeController.initializePlayer(
                         reason: Int
                     ) {
                         playbackAnalyticsDiagnostics.onPlayWhenReadyChanged(eventTime, playWhenReady, reason)
+                        if (isLumoraLiveChannel() && !isReleasingPlayer && hasRenderedFirstFrame) {
+                            liveDiagnostic(if (playWhenReady) "live_play_intent_resumed" else "live_play_intent_paused",
+                                count = reason, reason = if (userPausedManually) "user_pause" else "automatic_or_external")
+                        }
                     }
 
                     override fun onIsPlayingChanged(eventTime: AnalyticsListener.EventTime, isPlaying: Boolean) {

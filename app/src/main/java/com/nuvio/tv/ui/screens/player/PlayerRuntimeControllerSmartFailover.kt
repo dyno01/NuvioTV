@@ -23,9 +23,21 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 
-internal fun PlayerRuntimeController.isLumoraLiveChannel(): Boolean =
-    contentType.equals("channel", true) || (contentType.equals("tv", true) && (_uiState.value.isLive || lumoraLiveSession.confirmedLive))
+internal fun PlayerRuntimeController.isLumoraLiveChannel(): Boolean {
+    if (contentType.equals("channel", true)) return true
+    if (!contentType.equals("tv", true)) return false
+    val session = lumoraLiveSession
+    if (_uiState.value.isLive) session.confirmedLive = true
+    if (!session.checkedKnownLive) {
+        session.checkedKnownLive = true
+        val id = contentId
+        if (id != null && com.nuvio.tv.data.local.LumoraFavouriteRoutes(context, profileId)
+                .confirmed(id, contentType ?: "tv", channelTitle())) session.confirmedLive = true
+    }
+    return session.confirmedLive
+}
 
 private fun PlayerRuntimeController.channelTitle() = contentName?.takeIf { it.isNotBlank() } ?: title
 private fun PlayerRuntimeController.connectedForFailover(): Boolean = runCatching {
@@ -36,6 +48,7 @@ private fun PlayerRuntimeController.connectedForFailover(): Boolean = runCatchin
 
 internal class LumoraLiveSession {
     var confirmedLive = false
+    var checkedKnownLive = false
     var hasSwitchedProvider = false
     var discoveryJob: Job? = null
     var discoveryAt = 0L
@@ -49,6 +62,15 @@ internal class LumoraLiveSession {
     var firstFrameRecorded = false
     var bufferStartMs = 0L
     var networkOffline = false
+    var networkRecoveryAttempts = 0
+    var prewarmJob: Job? = null
+    val prefetched = mutableMapOf<Triple<String, String, String>, Pair<Long, List<Stream>>>()
+    var activeMatch: LiveCatalogMatch? = null
+    var activeMatchUrl: String? = null
+    var reconnectAttempts = 0
+    val triedServerLabels = mutableSetOf<String>()
+    var lastPosition = -1L
+    var stalledSeconds = 0
     var switchCount = 0
     var nextBufferFailoverAt = 0L
     var bandwidthBps = 0L
@@ -57,6 +79,9 @@ internal class LumoraLiveSession {
     val triedUrls = mutableSetOf<String>()
     var resolvedIds: List<LiveCatalogMatch>? = null
 }
+
+internal data class LiveReplacement(val stream: Stream, val quality: LiveSourcePolicy.Quality,
+    val genericHd: Boolean, val match: LiveCatalogMatch)
 
 internal data class LiveCatalogMatch(
     val addon: Addon, val type: String, val id: String,
@@ -138,7 +163,7 @@ private suspend fun PlayerRuntimeController.findLiveCatalogMatches(
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private fun PlayerRuntimeController.liveDiagnostic(event: String, durationMs: Long? = null, count: Int? = null, reason: String? = null) {
+internal fun PlayerRuntimeController.liveDiagnostic(event: String, durationMs: Long? = null, count: Int? = null, reason: String? = null) {
     LumoraLiveDiagnostics.playback(
         context, event, currentAddonName, channelTitle(), _uiState.value.currentStreamName, currentStreamUrl,
         LiveSourcePolicy.heightQuality(currentVideoHeight).takeUnless { it == LiveSourcePolicy.Quality.UNKNOWN }
@@ -146,7 +171,7 @@ private fun PlayerRuntimeController.liveDiagnostic(event: String, durationMs: Lo
         bandwidthBps = lumoraLiveSession.bandwidthBps.takeIf {
             it > 0 && android.os.SystemClock.elapsedRealtime() - lumoraLiveSession.bandwidthAtMs < 15_000L
         },
-        videoBitrateBps = _exoPlayer?.videoFormat?.bitrate?.takeIf { it > 0 },
+        videoBitrateBps = _exoPlayer?.videoFormat?.bitrate?.takeIf { it > 0 } ?: currentVideoBitrate?.takeIf { it > 0 },
         bufferedMs = _exoPlayer?.totalBufferedDuration?.coerceAtLeast(0L)
     )
 }
@@ -154,7 +179,7 @@ private fun PlayerRuntimeController.liveDiagnostic(event: String, durationMs: Lo
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private fun PlayerRuntimeController.liveNetworkConstrained(): Boolean {
     val session = lumoraLiveSession
-    val video = _exoPlayer?.videoFormat?.bitrate ?: return false
+    val video = _exoPlayer?.videoFormat?.bitrate?.takeIf { it > 0 } ?: currentVideoBitrate ?: return false
     return LiveSourcePolicy.networkConstrained(
         session.bandwidthBps, video, android.os.SystemClock.elapsedRealtime() - session.bandwidthAtMs
     )
@@ -171,6 +196,34 @@ private fun PlayerRuntimeController.supportsLiveQuality(quality: LiveSourcePolic
             }
     } == true
 
+private fun LiveCatalogMatch.lookupKey() = Triple(addon.baseUrl, type, id)
+
+private suspend fun PlayerRuntimeController.liveStreams(match: LiveCatalogMatch, freshOnly: Boolean = false): List<Stream> {
+    val session = lumoraLiveSession
+    val key = match.lookupKey()
+    val now = android.os.SystemClock.elapsedRealtime()
+    if (!freshOnly) session.prefetched[key]?.takeIf { now - it.first < 25_000L }?.let { return it.second }
+    val response = withTimeoutOrNull(4_000L) { streamRepository.getStreamsFromAddon(match.addon, match.type, match.id) }
+    val found = (response as? NetworkResult.Success)?.data.orEmpty()
+    if (found.isNotEmpty()) session.prefetched[key] = android.os.SystemClock.elapsedRealtime() to found
+    return found
+}
+
+/** Resolve metadata only, never start a second video decoder or fetch video segments. */
+private fun PlayerRuntimeController.prewarmLiveAlternatives() {
+    val session = lumoraLiveSession
+    if (session.prewarmJob?.isActive == true) return
+    val matches = session.resolvedIds.orEmpty().filter { it.addon.displayName != currentAddonName }.take(4)
+    if (matches.isEmpty()) return
+    if (matches.all { match -> session.prefetched[match.lookupKey()]?.let {
+        android.os.SystemClock.elapsedRealtime() - it.first < 25_000L
+    } == true }) return
+    session.prewarmJob = scope.launch {
+        coroutineScope { matches.map { match -> async { liveStreams(match) } }.awaitAll() }
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun PlayerRuntimeController.startLumoraHealthMonitor() {
     lumoraHealthMonitorJob = scope.launch {
         while (true) {
@@ -179,6 +232,7 @@ internal fun PlayerRuntimeController.startLumoraHealthMonitor() {
             val now = android.os.SystemClock.elapsedRealtime()
             if (!isLumoraLiveChannel() || isInBackground || userPausedManually || party.state.value.party != null) {
                 session.samples.reset()
+                session.healthySeconds = 0
                 session.startupSeconds = 0
                 session.bufferStartMs = 0
                 continue
@@ -187,6 +241,7 @@ internal fun PlayerRuntimeController.startLumoraHealthMonitor() {
                 if (!session.networkOffline) liveDiagnostic("network_unvalidated")
                 session.networkOffline = true
                 session.samples.reset()
+                session.healthySeconds = 0
                 session.startupSeconds = 0
                 session.bufferStartMs = 0
                 continue
@@ -210,9 +265,30 @@ internal fun PlayerRuntimeController.startLumoraHealthMonitor() {
                 session.nextBufferFailoverAt = 0L
                 session.bandwidthBps = 0L
                 session.bandwidthAtMs = 0L
+                session.lastPosition = -1L
+                session.stalledSeconds = 0
                 liveDiagnostic("source_selected")
             }
             if (sourceFallbackJob?.isActive == true || state.error != null || currentStreamUrl.isBlank()) continue
+            val exo = _exoPlayer
+            if (exo != null && exo.playbackState == androidx.media3.common.Player.STATE_ENDED) {
+                liveDiagnostic("live_unexpected_end")
+                tryLumoraLiveFailover("Live source ended unexpectedly")
+                continue
+            }
+            // A READY player with play intent but no timeline progress is a stall, not a manual pause.
+            if (exo != null && exo.playWhenReady && exo.playbackSuppressionReason == 0 &&
+                hasRenderedFirstFrame && exo.playbackState == androidx.media3.common.Player.STATE_READY) {
+                val position = exo.currentPosition
+                session.stalledSeconds = if (session.lastPosition >= 0L && position <= session.lastPosition + 50L)
+                    session.stalledSeconds + 1 else 0
+                session.lastPosition = position
+                if (session.stalledSeconds >= 6) {
+                    liveDiagnostic("live_clock_stalled", durationMs = session.stalledSeconds * 1000L)
+                    tryLumoraLiveFailover("Live playback stopped advancing")
+                    continue
+                }
+            } else { session.lastPosition = -1L; session.stalledSeconds = 0 }
             if (hasRenderedFirstFrame) {
                 val actual = LiveSourcePolicy.heightQuality(currentVideoHeight)
                 if (session.expectedQuality != LiveSourcePolicy.Quality.UNKNOWN) {
@@ -255,6 +331,7 @@ internal fun PlayerRuntimeController.startLumoraHealthMonitor() {
                     if (session.bufferStartMs == 0L) {
                         session.bufferStartMs = now
                         liveDiagnostic("buffer_started")
+                        prewarmLiveAlternatives()
                     }
                     session.healthySeconds = 0
                     if (session.samples.sample(true) && now >= session.nextBufferFailoverAt) {
@@ -269,7 +346,24 @@ internal fun PlayerRuntimeController.startLumoraHealthMonitor() {
                     }
                     session.samples.sample(false)
                     session.healthySeconds++
-                    if (session.healthySeconds == 3) lumoraHealth.observed(activeLumoraHealthKey())
+                    if (session.healthySeconds == 3) {
+                        lumoraHealth.observed(activeLumoraHealthKey())
+                        val id = contentId
+                        val type = contentType
+                        if (id != null && type != null) com.nuvio.tv.data.local.LumoraFavouriteRoutes(context, profileId)
+                            .markLive(id, type, channelTitle())
+                    }
+                    if (session.healthySeconds == 15 && session.expectedQuality == LiveSourcePolicy.Quality.UNKNOWN) {
+                        val id = contentId
+                        val type = contentType
+                        val match = session.activeMatch
+                        if (id != null && type != null && match != null && currentAddonName == match.addon.displayName &&
+                            session.activeMatchUrl == currentStreamUrl) {
+                            com.nuvio.tv.data.local.LumoraFavouriteRoutes(context, profileId).remember(
+                                id, type, channelTitle(), match.id, match.type, match.addon, session.quality)
+                            liveDiagnostic("favourite_route_verified")
+                        }
+                    }
                     if (session.healthySeconds == 8 && session.discoveryJob?.isActive != true &&
                         (session.resolvedIds == null || android.os.SystemClock.elapsedRealtime() - session.discoveryAt > 300_000L)) {
                         session.discoveryJob = scope.launch {
@@ -280,6 +374,7 @@ internal fun PlayerRuntimeController.startLumoraHealthMonitor() {
                                 session.resolvedIds = findLiveCatalogMatches(ordered, LiveSourcePolicy.identity(channelTitle()), session.quality)
                                 liveDiagnostic("catalog_matches_found", count = session.resolvedIds.orEmpty().size)
                                 session.discoveryAt = android.os.SystemClock.elapsedRealtime()
+                                prewarmLiveAlternatives()
                             } catch (cancelled: CancellationException) { throw cancelled }
                             catch (_: Exception) { /* metadata discovery is best-effort */ }
                         }
@@ -289,6 +384,9 @@ internal fun PlayerRuntimeController.startLumoraHealthMonitor() {
                         lumoraHealth.measurement(activeLumoraHealthKey(), bufferMs = 0)
                         liveDiagnostic("stable_playback", durationMs = 60_000)
                         session.switchCount = 0
+                        session.networkRecoveryAttempts = 0
+                        session.reconnectAttempts = 0
+                        session.triedServerLabels.clear()
                         session.triedUrls.clear()
                         session.nextBufferFailoverAt = 0L
                     }
@@ -304,11 +402,37 @@ private fun PlayerRuntimeController.activeLumoraHealthKey() =
     lumoraHealth.key(channelTitle(), currentAddonName, _uiState.value.currentStreamName, currentStreamUrl)
 
 internal fun PlayerRuntimeController.tryLumoraLiveFailover(message: String, recoverable: Boolean = false): Boolean {
-    if (!isLumoraLiveChannel() || isInBackground || userPausedManually || party.state.value.party != null) return false
+    if (!isLumoraLiveChannel() || isInBackground || isReleasingPlayer || userPausedManually || party.state.value.party != null) return false
     if (sourceFallbackJob?.isActive == true) return true
-    if (!connectedForFailover() || currentStreamUrl.isBlank()) return false
+    if (currentStreamUrl.isBlank()) return false
     val session = lumoraLiveSession
     val failedUrl = currentStreamUrl
+    if (!connectedForFailover()) {
+        if (recoverable) return false
+        sourceFallbackJob = scope.launch {
+            showRecoveryOverlay()
+            liveDiagnostic("live_waiting_for_network")
+            val restored = withTimeoutOrNull(90_000L) {
+                while (!connectedForFailover()) {
+                    if (isInBackground || userPausedManually || currentStreamUrl != failedUrl) return@withTimeoutOrNull false
+                    delay(1_000L)
+                }
+                true
+            } == true
+            if (currentStreamUrl != failedUrl || isInBackground || userPausedManually) return@launch
+            sourceFallbackJob = null
+            if (restored && session.networkRecoveryAttempts < 2) {
+                session.networkRecoveryAttempts++
+                liveDiagnostic("live_network_retry", count = session.networkRecoveryAttempts)
+                clearPendingInitialResumePosition()
+                releasePlayer(flushPlaybackState = false)
+                reinitializeCurrentStream()
+            } else if (restored && tryLumoraLiveFailover(message)) return@launch
+            else _uiState.update { it.copy(error = "Live stream unavailable. Check your connection and retry.",
+                isBuffering = false, showLoadingOverlay = false, showPauseOverlay = false) }
+        }
+        return true
+    }
     val channel = channelTitle()
     val identity = LiveSourcePolicy.identity(channel)
     if (identity.name.isBlank() || session.switchCount >= 5) return false
@@ -317,11 +441,17 @@ internal fun PlayerRuntimeController.tryLumoraLiveFailover(message: String, reco
     val requiredQuality = session.expectedQuality.takeUnless { it == LiveSourcePolicy.Quality.UNKNOWN }
         ?: session.quality.takeUnless { it == LiveSourcePolicy.Quality.UNKNOWN }
         ?: actual.takeUnless { it == LiveSourcePolicy.Quality.UNKNOWN }
-        ?: LiveSourcePolicy.streamQuality(_uiState.value.currentStreamName, currentStreamDescription)
+        ?: LiveSourcePolicy.primaryStreamQuality(_uiState.value.currentStreamName, null, null, currentStreamDescription)
             .takeUnless { it == LiveSourcePolicy.Quality.UNKNOWN } ?: identity.quality
     session.quality = requiredQuality
     val networkConstrained = recoverable && liveNetworkConstrained()
     val key = activeLumoraHealthKey()
+    if (!networkConstrained) {
+        val id = contentId; val type = contentType
+        if (id != null && type != null) com.nuvio.tv.data.local.LumoraFavouriteRoutes(context, profileId).forget(id, type, channel)
+    }
+    session.triedServerLabels += "${failedProvider.orEmpty()}|${_uiState.value.currentStreamName.orEmpty()}"
+    session.prefetched.entries.removeAll { (_, cached) -> cached.second.any { it.url == failedUrl } }
     if (session.bufferStartMs != 0L) {
         val duration = android.os.SystemClock.elapsedRealtime() - session.bufferStartMs
         if (!networkConstrained) lumoraHealth.measurement(key, bufferMs = duration)
@@ -338,6 +468,7 @@ internal fun PlayerRuntimeController.tryLumoraLiveFailover(message: String, reco
     })
     sourceFallbackJob = scope.launch {
         session.discoveryJob?.let { job -> withTimeoutOrNull(2500) { job.join() }; job.cancel() }
+        session.prewarmJob?.let { job -> withTimeoutOrNull(1000) { job.join() }; job.cancel() }
         if (!recoverable) showRecoveryOverlay()
         try {
         val addons = withTimeoutOrNull(2000) { addonRepository.getInstalledAddons().first() }
@@ -347,22 +478,21 @@ internal fun PlayerRuntimeController.tryLumoraLiveFailover(message: String, reco
         val directId = currentVideoId ?: contentId
         val directMatches = if (directId != null && sameProvider.size == 1 &&
             !session.hasSwitchedProvider) sameProvider.map { LiveCatalogMatch(it, contentType ?: "channel", directId, identity.quality) } else emptyList()
-        suspend fun candidate(matches: List<LiveCatalogMatch>): Stream? {
+        suspend fun candidate(matches: List<LiveCatalogMatch>): LiveReplacement? {
             for (batch in matches.chunked(4)) {
                 val streams = coroutineScope { batch.map { match -> async {
-                    val response = withTimeoutOrNull(5000) { streamRepository.getStreamsFromAddon(match.addon, match.type, match.id) }
-                    val found = (response as? NetworkResult.Success)?.data.orEmpty()
+                    val found = liveStreams(match)
                     if (found.isEmpty()) LumoraLiveDiagnostics.playback(context, "replacement_candidates",
                         match.addon.displayName, channel, null, null, requiredQuality, count = 0,
                         reason = "empty_or_lookup_failed")
                     found.map { stream ->
                         val labels = arrayOf(stream.quality, stream.name, stream.title, stream.description)
-                        val announced = LiveSourcePolicy.streamQuality(*labels)
+                        val announced = LiveSourcePolicy.primaryStreamQuality(stream.name, stream.quality, stream.title, stream.description)
                         val quality = announced.takeUnless { it == LiveSourcePolicy.Quality.UNKNOWN } ?: match.declaredQuality
                         val generic = if (announced == LiveSourcePolicy.Quality.UNKNOWN) match.genericHd
                             else LiveSourcePolicy.genericHd(*labels) &&
                                 (match.declaredQuality != LiveSourcePolicy.Quality.HD || match.genericHd)
-                        Triple(stream, quality, generic)
+                        LiveReplacement(stream, quality, generic, match)
                     }
                 } }.awaitAll().flatten() }
                 fun eligibleSource(stream: Stream) = LumoraLiveHealth.direct(stream) &&
@@ -372,9 +502,9 @@ internal fun PlayerRuntimeController.tryLumoraLiveFailover(message: String, reco
                         LiveSourcePolicy.unlabelledProbe(identity, requiredQuality, quality)
                 val eligible = lumoraHealth.available(channel, streams.filter { (stream, quality, generic) ->
                     eligibleSource(stream) && qualityEligible(quality, generic)
-                }.map { it.first })
+                }.map { it.stream })
                 // Explain why matching catalog entries did or did not yield a usable stream.
-                streams.groupBy { it.first.addonName }.forEach { (addonName, candidates) ->
+                streams.groupBy { it.stream.addonName }.forEach { (addonName, candidates) ->
                     val qualityRejected = candidates.count { (stream, quality, generic) ->
                         eligibleSource(stream) && !qualityEligible(quality, generic)
                     }
@@ -389,14 +519,15 @@ internal fun PlayerRuntimeController.tryLumoraLiveFailover(message: String, reco
                         reason = "non_direct_paid_tried_or_cooldown")
                 }
                 val exactAdvertised = streams.filter { (_, quality, _) -> quality == requiredQuality }
-                    .map { it.first.url }.toSet()
+                    .map { it.stream.url }.toSet()
                 val unlabelled = streams.filter { (_, quality, _) -> quality == LiveSourcePolicy.Quality.UNKNOWN }
-                    .map { it.first.url }.toSet()
+                    .map { it.stream.url }.toSet()
                 val ranked = LumoraServerPreferences.ordered(context, profileId, eligible)
                     .sortedWith(compareBy<Stream> { when (it.url) { in exactAdvertised -> 0; in unlabelled -> 2; else -> 1 } }
+                        .thenBy { if ("${it.addonName.orEmpty()}|${it.name.orEmpty()}" in session.triedServerLabels) 1 else 0 }
                         .thenBy { lumoraHealth.failures(lumoraHealth.key(channel, it)) }
                         .thenBy { lumoraHealth.playbackCost(lumoraHealth.key(channel, it)) })
-                ranked.firstOrNull()?.let { return it }
+                ranked.firstOrNull()?.let { chosen -> return streams.firstOrNull { it.stream == chosen } }
             }
             return null
         }
@@ -420,13 +551,19 @@ internal fun PlayerRuntimeController.tryLumoraLiveFailover(message: String, reco
                 ?: (if (recoverable) candidate(directMatches) else null)
                 ?: candidate(matches.filter { it.addon.displayName == failedProvider })
         }
-        if (currentStreamUrl != failedUrl || isInBackground || userPausedManually || !connectedForFailover()) return@launch
-        if (recoverable && _uiState.value.isPlaying && !_uiState.value.isBuffering) {
+        if (currentStreamUrl != failedUrl || isInBackground || userPausedManually) return@launch
+        if (!connectedForFailover()) {
+            sourceFallbackJob = null
+            tryLumoraLiveFailover(message)
+            return@launch
+        }
+        if (recoverable && _uiState.value.isPlaying && !_uiState.value.isBuffering && !session.samples.recurrent) {
             session.samples.reset()
             liveDiagnostic("failover_recovered")
             return@launch
         }
         if (next != null) {
+            val replacement = next.stream
             if (!networkConstrained) {
                 lumoraHealth.failure(key)
                 liveDiagnostic("source_quarantined", durationMs = LiveBufferWindow.cooldownMs(lumoraHealth.failures(key)))
@@ -434,13 +571,19 @@ internal fun PlayerRuntimeController.tryLumoraLiveFailover(message: String, reco
             session.switchCount++
             session.expectedQuality = requiredQuality
             session.triedUrls += failedUrl
-            session.triedUrls += next.url.orEmpty()
+            session.triedUrls += replacement.url.orEmpty()
+            session.activeMatch = next.match
             session.samples.reset()
             session.startupSeconds = 0
-            session.hasSwitchedProvider = session.hasSwitchedProvider || next.addonName != failedProvider
-            LumoraLiveDiagnostics.playback(context, "replacement_selected", next.addonName, channel,
-                next.name, next.url, requiredQuality, count = session.switchCount)
-            switchToSourceStream(next)
+            session.hasSwitchedProvider = session.hasSwitchedProvider || replacement.addonName != failedProvider
+            LumoraLiveDiagnostics.playback(context, "replacement_selected", replacement.addonName, channel,
+                replacement.name, replacement.url, requiredQuality, count = session.switchCount)
+            // Do not swallow an immediate error from the replacement while this job is still active.
+            yield()
+            if (currentStreamUrl != failedUrl || userPausedManually || isInBackground) return@launch
+            sourceFallbackJob = null
+            switchToSourceStream(replacement)
+            session.activeMatchUrl = currentStreamUrl
             autoSelectedSourceUrl = currentStreamUrl
             com.nuvio.tv.core.diagnostics.LumoraDiagnostics.record(context, "live_failover_switched")
         } else if (recoverable && _exoPlayer?.playerError == null && _uiState.value.error == null) {
@@ -449,6 +592,15 @@ internal fun PlayerRuntimeController.tryLumoraLiveFailover(message: String, reco
             session.samples.reset()
             session.nextBufferFailoverAt = android.os.SystemClock.elapsedRealtime() + 30_000L
             liveDiagnostic("failover_deferred_no_backup")
+        } else if (session.reconnectAttempts < 1 && connectedForFailover()) {
+            // A finite/expired live playlist sometimes needs a fresh live edge, even
+            // when no other matching addon is available. One bounded reconnect.
+            session.reconnectAttempts++
+            liveDiagnostic("live_reconnect_no_backup", count = session.reconnectAttempts)
+            clearPendingInitialResumePosition()
+            sourceFallbackJob = null
+            releasePlayer(flushPlaybackState = false)
+            reinitializeCurrentStream()
         } else {
             lumoraHealth.failure(key)
             liveDiagnostic("source_quarantined", durationMs = LiveBufferWindow.cooldownMs(lumoraHealth.failures(key)))

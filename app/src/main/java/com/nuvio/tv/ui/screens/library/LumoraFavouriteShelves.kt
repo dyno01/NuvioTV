@@ -1,12 +1,12 @@
 package com.nuvio.tv.ui.screens.library
 
-import android.content.Context
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,11 +26,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import com.nuvio.tv.ui.components.NuvioDialog
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,8 +40,6 @@ import com.nuvio.tv.core.lumora.FavouriteShelfOrder
 import com.nuvio.tv.core.lumora.LiveSourcePolicy
 import com.nuvio.tv.domain.model.LibraryEntry
 import org.json.JSONArray
-import kotlinx.coroutines.delay
-import com.nuvio.tv.data.local.LumoraLiveHealth
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 internal fun LibraryEntry.shelfKey() = LiveSourcePolicy.hash("$type|$id|${addonBaseUrl.orEmpty()}")
@@ -55,7 +53,7 @@ internal fun readFavouriteShelfKeys(raw: String?): List<String> = runCatching {
 internal fun LumoraFavouriteShelves(
     channels: List<LibraryEntry>,
     candidateItems: List<LibraryEntry>,
-    manuallyAdded: Set<String>,
+    includedKeys: Set<String>,
     onToggleMembership: (LibraryEntry) -> Unit,
     profileId: Int,
     onPlay: (LibraryEntry) -> Unit,
@@ -69,11 +67,10 @@ internal fun LumoraFavouriteShelves(
     val order = remember(stored, byKey) { stored.reconcile(byKey.keys.toList()) }
     var firstName by remember(prefs) { mutableStateOf(prefs.getString("first_name", "Favourites") ?: "Favourites") }
     var secondName by remember(prefs) { mutableStateOf(prefs.getString("second_name", "More favourites") ?: "More favourites") }
-    var gridMode by remember(prefs) { mutableStateOf(prefs.getBoolean("grid_mode", false)) }
+    var listMode by remember(prefs) { mutableStateOf(prefs.getBoolean("shelf_list_mode", false)) }
     var editing by rememberSaveable(profileId) { mutableStateOf(false) }
     var adding by rememberSaveable(profileId) { mutableStateOf(false) }
     var picked by rememberSaveable(profileId) { mutableStateOf<String?>(null) }
-    var focused by remember(profileId) { mutableStateOf<String?>(null) }
     var renameIndex by remember { mutableStateOf<Int?>(null) }
     val reorderRequester = remember { FocusRequester() }
     val rowRequesters = remember { List(2) { FocusRequester() } }
@@ -91,7 +88,7 @@ internal fun LumoraFavouriteShelves(
         picked = null
         renameIndex = null
     }
-    BackHandler(enabled = editing && picked == null && renameIndex == null) {
+    BackHandler(enabled = editing && !adding && picked == null && renameIndex == null) {
         leaveEdit()
         restoreEditFocus = true
     }
@@ -103,86 +100,53 @@ internal fun LumoraFavouriteShelves(
             .putString("second", JSONArray(preserved.second).toString()).apply()
     }
     LaunchedEffect(order, prefs) { if (channels.isNotEmpty() && order != stored) persist(order) }
-    val featured = focused?.let { byKey[it] } ?: order.first.firstOrNull()?.let { byKey[it] } ?: channels.firstOrNull()
     val accent = Color(0xFFB9A3FF)
-    val health = remember(context, profileId) { LumoraLiveHealth(context, profileId) }
-    var healthSummary by remember(health) { mutableStateOf(health.summary()) }
-    LaunchedEffect(health, channels.isNotEmpty()) {
-        if (channels.isNotEmpty()) while (true) { healthSummary = health.summary(); delay(15_000) }
-    }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Favourite channels", style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!editing && channels.isNotEmpty()) Button(onClick = {
-                    gridMode = !gridMode
-                    prefs.edit().putBoolean("grid_mode", gridMode).apply()
-                }) { Text(if (gridMode) "Shelves" else "Grid view") }
-                if (!editing) Button(onClick = onClassicView) { Text("Classic view") }
-                Button(modifier = Modifier.focusRequester(reorderRequester), onClick = {
-                    if (editing) leaveEdit() else {
-                        editing = true
-                        adding = channels.isEmpty()
-                        picked = null
-                    }
-                }) { Text(if (editing) "Done" else "Reorder") }
+        Text("Favourite channels", style = MaterialTheme.typography.headlineSmall)
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!editing) {
+                Button(onClick = {
+                    listMode = !listMode
+                    prefs.edit().putBoolean("shelf_list_mode", listMode).apply()
+                }) { Text(if (listMode) "Grid view" else "List view") }
+                Button(onClick = { adding = true }) { Text("Add channels") }
+                Button(onClick = onClassicView) { Text("Classic view") }
             }
-        }
-        if (!editing && channels.isEmpty()) {
-            Text("No channels in your shelves yet. Choose Reorder to add saved TV channels.",
-                style = MaterialTheme.typography.bodySmall, color = Color(0xFFAAA5B6))
-        }
-        if (!editing && healthSummary.first > 0) {
-            Text("${healthSummary.first} live sources monitored · ${healthSummary.second} cooling down",
-                style = MaterialTheme.typography.labelMedium, color = Color(0xFFAAA5B6))
-        }
-        if (featured != null && !editing) {
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-                    .background(Brush.horizontalGradient(listOf(Color(0xFF30224C), Color(0xFF171520))))
-                    .padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(18.dp)
-            ) {
-                Box(Modifier.size(width = 124.dp, height = 70.dp).clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF242130)), contentAlignment = Alignment.Center) {
-                    ChannelArtwork(featured, Modifier.fillMaxSize().padding(8.dp))
+            Button(modifier = Modifier.focusRequester(reorderRequester), onClick = {
+                if (editing) leaveEdit() else {
+                    editing = true
+                    picked = null
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("LIVE TV", style = MaterialTheme.typography.labelSmall, color = accent)
-                    Text(featured.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.White)
-                    Text("${channels.size} saved channels", style = MaterialTheme.typography.bodySmall, color = Color(0xFFC0B9CE))
-                }
-            }
+            }) { Text(if (editing) "Done" else "Reorder") }
         }
-        if (editing) {
-            Text("Select a channel to move it. Press Back or Done when finished.", style = MaterialTheme.typography.bodySmall)
-            Button(onClick = { adding = !adding }) { Text(if (adding) "Hide saved items" else "Add or remove saved channels") }
-            if (adding) {
-                Text("Select saved items that are live channels. This does not remove anything from your library.",
-                    style = MaterialTheme.typography.bodySmall, color = Color(0xFFAAA5B6))
-                if (candidateItems.isEmpty()) {
-                    Text("Save a channel from an addon in your library first.", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(vertical = 6.dp, horizontal = 3.dp)) {
-                        items(candidateItems.distinctBy { it.shelfKey() }, key = { it.shelfKey() }) { item ->
-                            val included = item.shelfKey() in manuallyAdded
-                            FavouriteChannelTile(
-                                channel = item, selected = included, accent = accent,
-                                onClick = {
-                                    onToggleMembership(item)
-                                },
-                                onLongClick = {},
-                                onFocused = {},
-                                statusLabel = if (included) "Added · select to remove" else "Add to shelves"
-                            )
+        if (channels.isEmpty()) Text("Choose Add channels to select saved channels.",
+            style = MaterialTheme.typography.bodySmall, color = Color(0xFFAAA5B6))
+        if (editing) Text("Select a channel to move it. Press Back or Done when finished.",
+            style = MaterialTheme.typography.bodySmall)
+        if (listMode && !editing && channels.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.Top) {
+                for ((index, keys) in listOf(order.first, order.second).withIndex()) {
+                    val name = if (index == 0) firstName else secondName
+                    var limit by remember(profileId, index) { mutableIntStateOf(24) }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(name.ifBlank { if (index == 0) "Favourites" else "More favourites" },
+                            style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (keys.isEmpty()) Text("No channels", style = MaterialTheme.typography.bodySmall)
+                        keys.take(limit).forEach { channelKey ->
+                            key(channelKey) {
+                                byKey[channelKey]?.let { channel ->
+                                    FavouriteChannelListItem(channel, false, null, { onPlay(channel) }, { onOptions(channel) })
+                                }
+                            }
                         }
+                        if (keys.size > limit) Button(onClick = { limit += 24 }) { Text("Show more (${keys.size - limit})") }
                     }
                 }
             }
         }
-        if (channels.isNotEmpty() || editing) for ((index, keys) in listOf(order.first, order.second).withIndex()) {
+        if ((!listMode || editing) && (channels.isNotEmpty() || editing)) for ((index, keys) in listOf(order.first, order.second).withIndex()) {
             val name = if (index == 0) firstName else secondName
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 // A row title is never a text-input focus target. Rename opens a
@@ -206,27 +170,11 @@ internal fun LumoraFavouriteShelves(
                             accent = accent,
                             onClick = { if (editing) picked = channelKey else onPlay(channel) },
                             onLongClick = { if (editing) picked = channelKey else onOptions(channel) },
-                            onFocused = { focused = channelKey }
+                            onFocused = {}
                         )
                     }
                 }
-                if (gridMode && !editing) {
-                    // Limit composed cards on low-memory TVs. Each group has its
-                    // own expandable grid and shares its saved shelf ordering.
-                    var limit by remember(profileId, index) { mutableStateOf(24) }
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        keys.take(limit).forEach { channelKey ->
-                            key(channelKey) { renderTile(channelKey, Modifier) }
-                        }
-                    }
-                    if (keys.size > limit) {
-                        Button(onClick = { limit += 24 }) { Text("Show more (${keys.size - limit})") }
-                    }
-                } else {
+                run {
                     val rowState = rememberLazyListState()
                     LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(vertical = 6.dp, horizontal = 3.dp)) {
@@ -246,6 +194,25 @@ internal fun LumoraFavouriteShelves(
         }
     }
 
+    if (adding) {
+        NuvioDialog(onDismiss = { adding = false }, title = "Add or remove favourite channels",
+            subtitle = "Select a saved item to add or remove it. Your original library stays intact.",
+            width = 620.dp) {
+            val doneFocus = remember { FocusRequester() }
+            Button(modifier = Modifier.focusRequester(doneFocus), onClick = { adding = false }) { Text("Done") }
+            if (candidateItems.isEmpty()) Text("No saved channels yet. Save a channel from an addon first.")
+            else LazyColumn(Modifier.fillMaxWidth().heightIn(max =
+                (LocalConfiguration.current.screenHeightDp - 190).coerceIn(100, 280).dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(candidateItems, key = { it.shelfKey() }) { item ->
+                    val included = item.shelfKey() in includedKeys
+                    FavouriteChannelListItem(item, included, if (included) "Added ✓" else "+ Add",
+                        { onToggleMembership(item) }, { onToggleMembership(item) })
+                }
+            }
+            LaunchedEffect(Unit) { doneFocus.requestFocus() }
+        }
+    }
     val moveKey = picked
     if (editing && moveKey != null && byKey.containsKey(moveKey)) {
         val row = if (moveKey in order.first) order.first else order.second
@@ -317,6 +284,34 @@ private fun ShelfRenameDialog(initial: String, onDismiss: () -> Unit, onSave: (S
             Button(onClick = { keyboard?.hide(); onDismiss() }) { Text("Cancel") }
         }
         LaunchedEffect(Unit) { saveFocus.requestFocus() }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun FavouriteChannelListItem(
+    channel: LibraryEntry, selected: Boolean, action: String?, onClick: () -> Unit, onLongClick: () -> Unit
+) {
+    Surface(onClick = onClick, onLongClick = onLongClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) Color(0xFF463668) else Color(0xFF211E2B),
+            focusedContainerColor = Color(0xFF302A3C), contentColor = Color.White, focusedContentColor = Color.White),
+        border = ClickableSurfaceDefaults.border(focusedBorder = Border(NuvioTheme.focusRing.premiumBorder(2.5.dp),
+            shape = RoundedCornerShape(12.dp))),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.015f)) {
+        Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(66.dp, 42.dp).clip(RoundedCornerShape(7.dp)).background(Color(0xFF34313E)),
+                contentAlignment = Alignment.Center) { ChannelArtwork(channel, Modifier.fillMaxSize().padding(4.dp)) }
+            Text(channel.name, modifier = Modifier.weight(1f), maxLines = 1,
+                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+            val quality = LiveSourcePolicy.identity(channel.name).quality
+            if (action != null || quality != LiveSourcePolicy.Quality.UNKNOWN) {
+                Text(action ?: quality.name, color = Color(0xFFB9A3FF), style = MaterialTheme.typography.labelMedium)
+            }
+        }
     }
 }
 

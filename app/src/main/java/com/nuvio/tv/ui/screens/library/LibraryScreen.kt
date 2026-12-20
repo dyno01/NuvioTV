@@ -54,6 +54,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -121,7 +123,6 @@ import com.nuvio.tv.ui.components.NuvioDialog
 import com.nuvio.tv.ui.theme.NuvioTheme
 import com.nuvio.tv.ui.util.localizedContentType
 import com.nuvio.tv.ui.util.localizedGenreLabel
-import kotlinx.coroutines.delay
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.TextStyle
@@ -186,26 +187,49 @@ fun LibraryScreen(
     var manuallyAdded by remember(shelfPrefs) {
         mutableStateOf(readFavouriteShelfKeys(shelfPrefs.getString("manual_channels", null)).toSet())
     }
-    fun onToggleChannelMembership(item: com.nuvio.tv.domain.model.LibraryEntry) {
-        val key = item.shelfKey()
-        manuallyAdded = if (key in manuallyAdded) manuallyAdded - key else manuallyAdded + key
-        shelfPrefs.edit().putString("manual_channels", org.json.JSONArray(manuallyAdded.toList()).toString()).apply()
+    var manuallyExcluded by remember(shelfPrefs) {
+        mutableStateOf(readFavouriteShelfKeys(shelfPrefs.getString("excluded_channels", null)).toSet())
     }
-    val favouriteChannels = remember(uiState.allItems, manuallyAdded) {
+    val routes = remember(layoutContext, shelfProfileId) {
+        com.nuvio.tv.data.local.LumoraFavouriteRoutes(layoutContext, shelfProfileId)
+    }
+    var liveRevision by remember(routes) { mutableIntStateOf(0) }
+    DisposableEffect(routes) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> liveRevision++ }
+        routes.prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { routes.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val favouriteChannels = remember(uiState.allItems, manuallyAdded, manuallyExcluded, liveRevision) {
         uiState.allItems.filter {
-            com.nuvio.tv.core.lumora.belongsOnFavouriteShelf(it.type,
-                if (manuallyAdded.isEmpty()) "" else it.shelfKey(), manuallyAdded)
-        }
+            val key = it.shelfKey()
+            key !in manuallyExcluded && (it.type.equals("channel", true) ||
+                key in manuallyAdded || routes.confirmed(it))
+        }.distinctBy { it.shelfKey() }
     }
     val favouriteKeys = remember(favouriteChannels) { favouriteChannels.map { it.shelfKey() }.toSet() }
+    fun onToggleChannelMembership(item: com.nuvio.tv.domain.model.LibraryEntry) {
+        val key = item.shelfKey()
+        if (key in favouriteKeys) {
+            manuallyAdded = manuallyAdded - key
+            manuallyExcluded = manuallyExcluded + key
+        } else {
+            manuallyAdded = manuallyAdded + key
+            manuallyExcluded = manuallyExcluded - key
+        }
+        shelfPrefs.edit().putString("manual_channels", org.json.JSONArray(manuallyAdded.toList()).toString())
+            .putString("excluded_channels", org.json.JSONArray(manuallyExcluded.toList()).toString()).apply()
+    }
     val regularVisibleItems = remember(uiState.visibleItems, favouriteKeys, showFavouriteShelves) {
         if (!showFavouriteShelves || favouriteKeys.isEmpty()) uiState.visibleItems
         else uiState.visibleItems.filterNot { it.shelfKey() in favouriteKeys }
     }
-    val shelfCandidates = remember(uiState.allItems) {
-        uiState.allItems.filterNot { it.type.equals("channel", true) }
-            .sortedWith(compareBy<com.nuvio.tv.domain.model.LibraryEntry> { !it.type.equals("tv", true) }
-                .thenBy { it.addonBaseUrl.isNullOrBlank() }.thenBy { it.name.lowercase() })
+    // Include confirmed channels as well as generic TV entries. The user can explicitly
+    // mark a saved item whose addon incorrectly publishes a non-channel type.
+    val shelfCandidates = remember(uiState.allItems, liveRevision) {
+        uiState.allItems.distinctBy { it.shelfKey() }
+            .sortedWith(compareBy<com.nuvio.tv.domain.model.LibraryEntry> {
+                !(it.type.equals("channel", true) || routes.confirmed(it))
+            }.thenBy { !it.type.equals("tv", true) }.thenBy { it.name.lowercase() })
     }
     var selectedViewMode by rememberSaveable { mutableStateOf(LibraryViewMode.Saved) }
     val servers by serversViewModel.servers.collectAsState()
@@ -484,12 +508,15 @@ fun LibraryScreen(
                 if (showFavouriteShelves) LumoraFavouriteShelves(
                     channels = favouriteChannels,
                     candidateItems = shelfCandidates,
-                    manuallyAdded = manuallyAdded,
+                    includedKeys = favouriteKeys,
                     onToggleMembership = { onToggleChannelMembership(it) },
                     profileId = shelfProfileId,
                     onPlay = {
                         com.nuvio.tv.core.diagnostics.LumoraDiagnostics.record(activityContext, "library_shelf_open_detail")
-                        onNavigateToDetail(it.id, it.type, it.addonBaseUrl)
+                        scope.launch {
+                            val resolved = viewModel.preferredFavouriteRoute(it)
+                            onNavigateToDetail(resolved.first, resolved.second, resolved.third)
+                        }
                     },
                     onOptions = { viewModel.posterOptions.show(it.toMetaPreview(), it.addonBaseUrl) },
                     onClassicView = { setFavouriteShelvesVisible(false) }

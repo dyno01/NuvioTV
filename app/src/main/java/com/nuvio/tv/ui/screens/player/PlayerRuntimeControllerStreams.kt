@@ -997,7 +997,13 @@ internal fun PlayerRuntimeController.switchToSourceStream(
     nextEpisodeAutoPlayJob?.cancel()
     nextEpisodeAutoPlayJob = null
 
-    val resumePositionMs = if (isLumoraLiveChannel()) 0L else currentPlaybackPositionMs()?.coerceAtLeast(0L) ?: 0L
+    val switchingLive = isLumoraLiveChannel()
+    val resumePositionMs = if (switchingLive) 0L else currentPlaybackPositionMs()?.coerceAtLeast(0L) ?: 0L
+    if (switchingLive) {
+        clearPendingInitialResumePosition()
+        streamFallbackResumePosition = null
+        streamFallbackStartPaused = false
+    }
     flushPlaybackSnapshotForSwitchOrExit()
 
     val newHeaders = PlayerMediaSourceFactory.sanitizeHeaders(
@@ -1111,7 +1117,7 @@ internal fun PlayerRuntimeController.switchToSourceStream(
         }
     }
 
-    if (streamFallbackResumePosition == null) loadSavedProgressFor(currentSeason, currentEpisode)
+    if (!switchingLive && streamFallbackResumePosition == null) loadSavedProgressFor(currentSeason, currentEpisode)
 }
 
 internal fun PlayerRuntimeController.dismissEpisodesPanel() {

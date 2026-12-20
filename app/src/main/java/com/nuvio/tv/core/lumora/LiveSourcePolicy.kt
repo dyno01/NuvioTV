@@ -60,6 +60,11 @@ object LiveSourcePolicy {
     fun streamQuality(vararg labels: String?): Quality =
         labels.asSequence().filterNotNull().flatMap { qualityPattern.findAll(normalized(it)) }
             .map { quality(it.groupValues[1]) }.maxByOrNull { it.ordinal } ?: Quality.UNKNOWN
+    /** A concrete server label takes precedence over a description listing several resolutions. */
+    fun primaryStreamQuality(name: String?, quality: String?, title: String?, description: String?): Quality =
+        streamQuality(name).takeUnless { it == Quality.UNKNOWN }
+            ?: streamQuality(quality).takeUnless { it == Quality.UNKNOWN }
+            ?: streamQuality(title, description)
     fun heightQuality(height: Int?): Quality = when {
         height == null || height <= 0 -> Quality.UNKNOWN
         height >= 1800 -> Quality.UHD
@@ -131,7 +136,13 @@ class LiveBufferWindow {
         consecutive = if (buffering) consecutive + 1 else 0
         samples.addLast(buffering)
         if (samples.size > 60) samples.removeFirst()
-        return consecutive >= 12 || samples.count { it } >= 20
+        return consecutive >= 12 || samples.count { it } >= 20 || recurrent
+    }
+    // Multiple short interruptions are also a degraded stream, even if each recovers.
+    val recurrent: Boolean get() {
+        val recent = samples.takeLast(45)
+        val episodes = recent.indices.count { recent[it] && (it == 0 || !recent[it - 1]) }
+        return episodes >= 3 && recent.count { it } >= 8
     }
     fun reset() { consecutive = 0; samples.clear() }
     companion object {

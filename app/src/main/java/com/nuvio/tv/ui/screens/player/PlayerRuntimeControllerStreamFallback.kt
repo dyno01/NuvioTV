@@ -81,6 +81,7 @@ internal fun PlayerRuntimeController.recordPlayedRelease() {
 /** Called only once the existing same-source/decoder recovery ladder has given up. */
 internal fun PlayerRuntimeController.tryNextStream(detailedError: String): Boolean {
     if (isInBackground || isReleasingPlayer || contentType.equals("cloud", ignoreCase = true)) return false
+    if (isLumoraLiveChannel()) return tryLumoraLiveFailover(detailedError)
     val session = streamFallbackSession ?: return false
     val failedUrl = currentStreamUrl
     if (!session.canFallbackFrom(failedUrl)) return false

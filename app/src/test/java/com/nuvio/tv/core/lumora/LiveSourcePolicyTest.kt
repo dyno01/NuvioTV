@@ -42,8 +42,9 @@ class LiveSourcePolicyTest {
         repeat(11) { assertFalse(window.sample(true)) }
         assertTrue(window.sample(true))
         window.reset()
-        repeat(19) { assertFalse(window.sample(true)); assertFalse(window.sample(false)) }
+        repeat(7) { assertFalse(window.sample(true)); assertFalse(window.sample(false)) }
         assertTrue(window.sample(true))
+        assertTrue(window.recurrent)
         window.reset()
         repeat(60) { assertFalse(window.sample(false)) }
         assertEquals(600_000L, LiveBufferWindow.cooldownMs(1))
@@ -147,6 +148,12 @@ class LiveSourcePolicyTest {
         assertFalse(LiveSourcePolicy.unlabelledProbe(LiveSourcePolicy.identity("Zee Talkies HD"), Quality.FHD, Quality.UNKNOWN))
         assertFalse(LiveSourcePolicy.unlabelledProbe(LiveSourcePolicy.identity("Saam TV"), Quality.FHD, Quality.SD))
         assertFalse(LiveSourcePolicy.unlabelledProbe(LiveSourcePolicy.identity("Saam TV"), Quality.UNKNOWN, Quality.UNKNOWN))
+    }
+
+    @Test fun `actual server label takes precedence over general description`() {
+        assertEquals(Quality.HD, LiveSourcePolicy.primaryStreamQuality("PenguPlay 720p", "FHD", "1080p", "HD FHD"))
+        assertEquals(Quality.FHD, LiveSourcePolicy.primaryStreamQuality("Auto", "1080p", null, null))
+        assertEquals(Quality.UNKNOWN, LiveSourcePolicy.primaryStreamQuality("Auto", null, null, null))
     }
 
 }

@@ -445,7 +445,7 @@ internal fun PlayerRuntimeController.startProgressUpdates() {
                     val eofNow = view.isEofReached()
                     if (!eofNow) mpvEofSeenClear = true
                     val mpvEofReached = mpvEofSeenClear && eofNow
-                    val naturalEnded = !view.isLiveStreamNow() && (nearEnd || mpvEofReached) && shouldTreatAsNaturalPlaybackCompletion(
+                    val naturalEnded = !isLumoraLiveChannel() && !view.isLiveStreamNow() && (nearEnd || mpvEofReached) && shouldTreatAsNaturalPlaybackCompletion(
                         hasRenderedFirstFrame = firstFrameReady,
                         hasFatalError = !_uiState.value.error.isNullOrBlank(),
                         durationMs = effectiveDuration
@@ -475,6 +475,9 @@ internal fun PlayerRuntimeController.startProgressUpdates() {
                             positionMs = pos,
                             durationMs = playerDuration
                         )
+                    }
+                    if (isLumoraLiveChannel() && mpvEofReached && !userPausedManually && !isInBackground) {
+                        tryLumoraLiveFailover("Live source ended unexpectedly")
                     }
                     if (naturalEnded && !wasEnded) {
                         // Short placeholders never set naturalEnded, so they cannot mark
@@ -601,7 +604,7 @@ internal fun PlayerRuntimeController.checkExoPlaybackOverrun(
     positionMs: Long,
     durationMs: Long
 ) {
-    if (durationMs <= 0L || player.isCurrentMediaItemLive) return
+    if (durationMs <= 0L || player.isCurrentMediaItemLive || isLumoraLiveChannel()) return
     if (player.playbackState == Player.STATE_ENDED) return
     val overrunMs = positionMs - durationMs
     if (overrunMs <= 0L) {
@@ -922,6 +925,14 @@ private fun PlayerRuntimeController.isShortPlaceholderStream(): Boolean {
  * watched or trigger auto-play next.
  */
 internal fun PlayerRuntimeController.handleNaturalPlaybackEnded() {
+    if (isLumoraLiveChannel()) {
+        _uiState.update { it.copy(playbackEnded = false, postPlayMode = null) }
+        if (!userPausedManually && !isInBackground) {
+            liveDiagnostic("live_unexpected_end")
+            tryLumoraLiveFailover("Live source ended unexpectedly")
+        }
+        return
+    }
     if (returnToFeatureAfterExtraEnded()) return
     val position = currentPlaybackPositionMs() ?: 0L
     val duration = getEffectiveDuration(position)
